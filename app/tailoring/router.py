@@ -1,0 +1,68 @@
+import sqlite3
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+
+from app import llm
+from app.deps import get_conn
+from app.jobs import repository as jobs
+from app.profile import repository as profiles
+from app.tailoring import repository
+from app.tailoring.models import TailoredOut, TailorRequest
+from app.tailoring.render import filename, render_docx
+from app.tailoring.tailor import tailor
+
+router = APIRouter(tags=["tailoring"])
+
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+@router.post(
+    "/profiles/{profile_id}/tailored-cvs", response_model=TailoredOut, status_code=201,
+    summary="Tailor the CV to a job; every change is fact-checked against the original",
+)
+async def create(profile_id: str, body: TailorRequest, conn: sqlite3.Connection = Depends(get_conn)) -> TailoredOut:
+    profile = profiles.get(conn, profile_id)
+    if not profile:
+        raise HTTPException(404, "Profile not found.")
+    job = jobs.get(conn, body.job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    try:
+        cv, report = await tailor(
+            profile.profile, profiles.get_raw_text(conn, profile_id) or "", job, profile.portfolio
+        )
+    except llm.LLMRateLimited as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except llm.LLMError as exc:
+        # Includes a failed fact-check: Scout never returns a CV it couldn't verify.
+        raise HTTPException(502, str(exc)) from exc
+    return repository.create(conn, profile_id, job.id, cv, report)
+
+
+@router.get("/profiles/{profile_id}/tailored-cvs", response_model=list[TailoredOut])
+def list_for_profile(profile_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> list[TailoredOut]:
+    if not profiles.get(conn, profile_id):
+        raise HTTPException(404, "Profile not found.")
+    return repository.list_for_profile(conn, profile_id)
+
+
+def _get(conn: sqlite3.Connection, tailored_id: str) -> TailoredOut:
+    found = repository.get(conn, tailored_id)
+    if not found:
+        raise HTTPException(404, "Tailored CV not found.")
+    return found
+
+
+@router.get("/tailored-cvs/{tailored_id}", response_model=TailoredOut)
+def get_one(tailored_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> TailoredOut:
+    return _get(conn, tailored_id)
+
+
+@router.get("/tailored-cvs/{tailored_id}/docx", summary="Download the tailored CV as a Word document")
+def download(tailored_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+    t = _get(conn, tailored_id)
+    return Response(
+        content=render_docx(t.cv), media_type=DOCX_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{filename(t.cv, t.company)}"'},
+    )

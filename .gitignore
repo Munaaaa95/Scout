@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environments and secrets
+.venv/
+venv/
+.env
+secrets/
+client_secret*.json
+
+# Local data (uploaded CVs, SQLite database)
+data/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
