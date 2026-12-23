@@ -3,8 +3,9 @@
 Scope: gmail.compose only, which lets Scout create drafts and send them, but
 not read your mailbox. Scout creates drafts; nothing is sent until you approve.
 
-One-time setup (opens a browser to sign in):
-    python -m app.outreach.gmail auth
+Uses a Google OAuth client of type "Web application". One-time setup:
+    1. Start Scout:  uvicorn app.main:app
+    2. Open http://localhost:8000/gmail/connect and approve access.
 Check it works:
     python -m app.outreach.gmail status
     python -m app.outreach.gmail test-draft    # puts a test draft in your own Drafts folder
@@ -13,15 +14,23 @@ Check it works:
 import base64
 import json
 import os
+import secrets
 import sys
+import threading
+import time
 from email.message import EmailMessage
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.compose"]
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
+PENDING_TTL = 600  # seconds a sign-in may take before it has to start again
 
 
 class GmailNotConnected(RuntimeError):
+    pass
+
+
+class GmailAuthError(RuntimeError):
     pass
 
 
@@ -33,19 +42,63 @@ def token_path() -> Path:
     return Path(os.getenv("GMAIL_TOKEN_FILE", "data/gmail_token.json"))
 
 
-def authorize() -> str:
-    """Run Google's sign-in in the browser and save the token. Returns the connected address."""
-    from google_auth_oauthlib.flow import InstalledAppFlow
+def redirect_uri() -> str:
+    """Must match an "Authorised redirect URI" on the OAuth client exactly."""
+    return os.getenv("GMAIL_REDIRECT_URI", "http://localhost:8000/gmail/oauth/callback")
+
+
+def _flow(**kwargs):
+    from google_auth_oauthlib.flow import Flow
 
     secret = client_secret_path()
     if not secret.exists():
-        raise GmailNotConnected(
-            f"No OAuth client file at {secret}. Download it from Google Cloud Console "
-            "(Clients > your Desktop client > Download JSON) and save it there."
+        raise GmailAuthError(
+            f"No OAuth client file at {secret}. In Google Cloud Console open Clients, pick your "
+            "Web application client, click Download JSON, and save it there."
         )
-    flow = InstalledAppFlow.from_client_secrets_file(str(secret), SCOPES)
-    creds = flow.run_local_server(port=0, open_browser=True, prompt="consent")
-    _save(creds)
+    config = json.loads(secret.read_text())
+    if "web" not in config:
+        raise GmailAuthError(
+            "That OAuth client file isn't for a Web application client. Create a client of type "
+            "'Web application' and download its JSON."
+        )
+    return Flow.from_client_config(config, SCOPES, redirect_uri=redirect_uri(), **kwargs)
+
+
+# state -> (PKCE code verifier, created at). In memory: a sign-in must finish in the same app run.
+_pending: dict[str, tuple[str, float]] = {}
+_lock = threading.Lock()
+
+
+def start_web_auth() -> str:
+    """Begin sign-in. Returns the Google URL to send the browser to."""
+    flow = _flow()
+    state = secrets.token_urlsafe(24)
+    url, _ = flow.authorization_url(state=state, prompt="consent", access_type="offline")
+    now = time.time()
+    with _lock:
+        for s, (_, created) in list(_pending.items()):
+            if now - created > PENDING_TTL:
+                del _pending[s]
+        _pending[state] = (flow.code_verifier, now)
+    return url
+
+
+def finish_web_auth(*, state: str, code: str) -> str:
+    """Complete sign-in from Google's redirect. Saves the token and returns the connected address."""
+    with _lock:
+        entry = _pending.pop(state, None)
+    if entry is None or time.time() - entry[1] > PENDING_TTL:
+        raise GmailAuthError("This sign-in link has expired or was already used. Start again at /gmail/connect.")
+    flow = _flow(state=state, code_verifier=entry[0], autogenerate_code_verifier=False)
+    try:
+        flow.fetch_token(code=code)
+    except Exception as exc:  # oauthlib raises several error types for a bad or reused code
+        raise GmailAuthError(f"Google didn't accept the sign-in: {exc}") from exc
+    if not flow.credentials.refresh_token:
+        raise GmailAuthError("Google didn't return a refresh token. Remove Scout's access in your Google "
+                             "account settings and connect again.")
+    _save(flow.credentials)
     return profile_email()
 
 
@@ -63,18 +116,18 @@ def credentials():
 
     path = token_path()
     if not path.exists():
-        raise GmailNotConnected("Gmail isn't connected yet. Run: python -m app.outreach.gmail auth")
+        raise GmailNotConnected("Gmail isn't connected yet. Open http://localhost:8000/gmail/connect to connect it.")
     creds = Credentials.from_authorized_user_file(str(path), SCOPES)
     if not creds.valid:
         if not creds.refresh_token:
-            raise GmailNotConnected("Gmail sign-in has no refresh token. Run: python -m app.outreach.gmail auth")
+            raise GmailNotConnected("Gmail sign-in has no refresh token. Open http://localhost:8000/gmail/connect to connect again.")
         try:
             creds.refresh(Request())
         except RefreshError as exc:
             # Apps in Google's "Testing" mode get refresh tokens that expire after 7 days.
             raise GmailNotConnected(
                 "Gmail sign-in has expired (apps in Testing mode must sign in again every 7 days). "
-                "Run: python -m app.outreach.gmail auth"
+                "Open http://localhost:8000/gmail/connect to sign in again."
             ) from exc
         _save(creds)
     return creds
@@ -101,7 +154,7 @@ def profile_email() -> str:
 
 
 def build_message(*, to: str, subject: str, body: str, sender: str | None = None,
-                  attachment: tuple[str, bytes, str] | None = None) -> str:
+                  attachments: list[tuple[str, bytes, str]] | None = None) -> str:
     """RFC 2822 message, base64url-encoded as the Gmail API expects."""
     msg = EmailMessage()
     msg["To"] = to
@@ -109,22 +162,42 @@ def build_message(*, to: str, subject: str, body: str, sender: str | None = None
     if sender:
         msg["From"] = sender
     msg.set_content(body)
-    if attachment:
-        filename, data, mime = attachment
+    for filename, data, mime in attachments or []:
         maintype, _, subtype = mime.partition("/")
         msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
     return base64.urlsafe_b64encode(msg.as_bytes()).decode()
 
 
-def create_draft(*, to: str, subject: str, body: str, attachment: tuple[str, bytes, str] | None = None) -> str:
+def create_draft(*, to: str, subject: str, body: str, attachments: list[tuple[str, bytes, str]] | None = None) -> str:
     """Create a Gmail draft. Returns the draft id."""
-    raw = build_message(to=to, subject=subject, body=body, attachment=attachment)
+    raw = build_message(to=to, subject=subject, body=body, attachments=attachments)
     return _check(_session().post(f"{API}/drafts", json={"message": {"raw": raw}}, timeout=60))["id"]
 
 
 def send_draft(draft_id: str) -> str:
     """Send an existing draft. Returns the sent message id."""
     return _check(_session().post(f"{API}/drafts/send", json={"id": draft_id}, timeout=60))["id"]
+
+
+class DraftGone(RuntimeError):
+    """The Gmail draft no longer exists (sent or deleted in Gmail)."""
+
+
+def send_draft_checked(draft_id: str) -> str:
+    """Like send_draft, but raises DraftGone if Gmail no longer has the draft."""
+    response = _session().post(f"{API}/drafts/send", json={"id": draft_id}, timeout=60)
+    if response.status_code == 404:
+        raise DraftGone(draft_id)
+    return _check(response)["id"]
+
+
+def delete_draft(draft_id: str) -> bool:
+    """Delete a draft. False if it was already gone (sent or deleted in Gmail)."""
+    response = _session().delete(f"{API}/drafts/{draft_id}", timeout=30)
+    if response.status_code == 404:
+        return False
+    _check(response)
+    return True
 
 
 def status() -> dict:
@@ -141,7 +214,8 @@ def _main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "status"
     try:
         if cmd == "auth":
-            print(f"Connected Gmail: {authorize()}")
+            print("Start Scout (uvicorn app.main:app), then open http://localhost:8000/gmail/connect "
+                  "in your browser to connect Gmail.")
         elif cmd == "status":
             print(json.dumps(status(), indent=2))
         elif cmd == "test-draft":

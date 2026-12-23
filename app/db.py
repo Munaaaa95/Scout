@@ -60,6 +60,89 @@ CREATE TABLE IF NOT EXISTS tailored_cvs (
     report     TEXT NOT NULL,          -- JSON FactCheckReport
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS outreach (
+    id              TEXT PRIMARY KEY,
+    profile_id      TEXT NOT NULL REFERENCES profiles (id),
+    job_id          INTEGER REFERENCES jobs (id),       -- a posted job, or
+    company_id      INTEGER REFERENCES companies (id),  -- a company from an uploaded list
+    purpose         TEXT NOT NULL DEFAULT 'job',        -- job / internship / siwes: what the email asks for
+    tailored_cv_id  TEXT REFERENCES tailored_cvs (id),  -- attached when set
+    cover_letter_id TEXT REFERENCES cover_letters (id), -- attached when set
+    to_email        TEXT,
+    to_source       TEXT,              -- 'job posting' or 'you'
+    subject         TEXT NOT NULL,
+    body            TEXT NOT NULL,
+    research        TEXT NOT NULL,     -- JSON CompanyResearch
+    report          TEXT NOT NULL,     -- JSON EmailReport
+    status          TEXT NOT NULL,     -- draft / approved / sending / sent / discarded
+    approved_by     TEXT,              -- 'you' or 'auto-send'
+    gmail_draft_id  TEXT,
+    gmail_message_id TEXT,
+    error           TEXT,              -- last send error, if any
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    approved_at     TEXT,
+    sent_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS outreach_profile ON outreach (profile_id, created_at);
+
+CREATE TABLE IF NOT EXISTS cover_letters (
+    id         TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES profiles (id),
+    job_id     INTEGER REFERENCES jobs (id),
+    company_id INTEGER REFERENCES companies (id),
+    purpose    TEXT NOT NULL DEFAULT 'job',
+    letter     TEXT NOT NULL,          -- JSON CoverLetter
+    report     TEXT NOT NULL,          -- JSON LetterReport
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_lists (
+    id         TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES profiles (id),
+    filename   TEXT,
+    purpose    TEXT NOT NULL,          -- default for rows that don't say
+    role       TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS companies (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    list_id      TEXT NOT NULL REFERENCES company_lists (id),
+    profile_id   TEXT NOT NULL REFERENCES profiles (id),
+    name         TEXT NOT NULL,
+    email        TEXT,
+    website      TEXT,
+    contact_name TEXT,
+    purpose      TEXT NOT NULL,        -- job / internship / siwes
+    role         TEXT,                 -- role or area asked about
+    status       TEXT NOT NULL,        -- pending / working / drafted / failed / skipped
+    outreach_id  TEXT,
+    error        TEXT,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS companies_list ON companies (list_id);
+
+CREATE TABLE IF NOT EXISTS tracker_outcomes (
+    profile_id TEXT NOT NULL REFERENCES profiles (id),
+    target     TEXT NOT NULL,          -- 'job-<id>' or 'company-<id>'
+    outcome    TEXT,                   -- applied / replied / interview / offer / rejected / no_response / withdrawn
+    notes      TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (profile_id, target)
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL                -- JSON
+);
+
+CREATE TABLE IF NOT EXISTS do_not_contact (
+    address    TEXT PRIMARY KEY,       -- lower-case email address, or '@domain' for a whole domain
+    reason     TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -73,8 +156,25 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Add columns introduced after a database was created."""
+    """Bring databases created by older versions up to date."""
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(profiles)")}
     if "portfolio" not in cols:
         with conn:
             conn.execute("ALTER TABLE profiles ADD COLUMN portfolio TEXT NOT NULL DEFAULT '[]'")
+
+    # outreach.job_id became optional (emails to uploaded companies), with company_id, purpose and
+    # cover_letter_id added. SQLite can't drop NOT NULL, so rebuild the table.
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(outreach)")]
+    if "company_id" not in cols:
+        create = SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS outreach"):]
+        create = create[:create.index(");") + 2]
+        with conn:
+            conn.execute("ALTER TABLE outreach RENAME TO outreach_old")
+            conn.execute(create)
+            conn.execute(f"INSERT INTO outreach ({', '.join(cols)}) SELECT {', '.join(cols)} FROM outreach_old")
+            conn.execute("DROP TABLE outreach_old")
+            conn.execute("CREATE INDEX IF NOT EXISTS outreach_profile ON outreach (profile_id, created_at)")
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(outreach)")}
+    if "approved_by" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE outreach ADD COLUMN approved_by TEXT")

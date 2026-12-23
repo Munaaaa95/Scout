@@ -1,1 +1,1 @@
-"""Outreach: Gmail access, and (next) tailored cold emails with a review queue."""
+"""Outreach: Gmail access, company research, fact-checked cold emails and the review queue."""

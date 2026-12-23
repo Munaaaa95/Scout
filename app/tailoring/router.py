@@ -1,4 +1,5 @@
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -9,12 +10,10 @@ from app.jobs import repository as jobs
 from app.profile import repository as profiles
 from app.tailoring import repository
 from app.tailoring.models import TailoredOut, TailorRequest
-from app.tailoring.render import filename, render_docx
+from app.tailoring.render import MEDIA_TYPES, filename, render
 from app.tailoring.tailor import tailor
 
 router = APIRouter(tags=["tailoring"])
-
-DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 @router.post(
@@ -59,10 +58,11 @@ def get_one(tailored_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> T
     return _get(conn, tailored_id)
 
 
-@router.get("/tailored-cvs/{tailored_id}/docx", summary="Download the tailored CV as a Word document")
-def download(tailored_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
+@router.get("/tailored-cvs/{tailored_id}/{fmt}",
+            summary="Download the tailored CV: pdf (LaTeX layout), tex (LaTeX source for Overleaf) or docx (Word)")
+def download(tailored_id: str, fmt: Literal["pdf", "docx", "tex"], conn: sqlite3.Connection = Depends(get_conn)) -> Response:
     t = _get(conn, tailored_id)
     return Response(
-        content=render_docx(t.cv), media_type=DOCX_TYPE,
-        headers={"Content-Disposition": f'attachment; filename="{filename(t.cv, t.company)}"'},
+        content=render(t.cv, fmt), media_type=MEDIA_TYPES[fmt],
+        headers={"Content-Disposition": f'attachment; filename="{filename(t.cv, fmt)}"'},
     )

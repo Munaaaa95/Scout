@@ -43,6 +43,21 @@ class CVProfile(BaseModel):
     languages: list[str] = Field(default_factory=list)
 
 
+class SiwesDetails(BaseModel):
+    """What a SIWES placement request must state (email rules, SIWES section)."""
+
+    institution: str | None = Field(None, description="Defaults to the newest education entry.")
+    course: str | None = Field(None, description="e.g. 'Computer Science'. Defaults to the newest education entry.")
+    level: str | None = Field(None, description="e.g. '300 level'.")
+    duration: str | None = Field(None, description="e.g. 'six months'.")
+    start_date: str | None = Field(None, description="Proposed start, e.g. 'June 2027'.")
+    end_date: str | None = None
+    documents: list[str] = Field(
+        default_factory=lambda: ["a letter of introduction", "a log book", "ITF forms"],
+        description="What the institution provides. Check with your SIWES unit; it varies by institution.",
+    )
+
+
 class Preferences(BaseModel):
     """What the user wants in a job. Set by the user, not extracted."""
 
@@ -52,6 +67,7 @@ class Preferences(BaseModel):
     min_salary: int | None = None
     salary_currency: str | None = None
     notes: str | None = None
+    siwes: SiwesDetails | None = None
 
 
 class PortfolioItem(BaseModel):

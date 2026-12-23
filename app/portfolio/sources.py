@@ -8,6 +8,7 @@ import asyncio
 import ipaddress
 import re
 import socket
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
@@ -158,8 +159,15 @@ async def _get_page(client: httpx2.AsyncClient, url: str) -> tuple[str, str, lis
 PROJECT_HINT = re.compile(r"project|work|portfolio|case|about|resume|cv", re.I)
 
 
-async def fetch_site(client: httpx2.AsyncClient, url: str, index: int) -> list[SourceDoc]:
-    """The page itself plus up to a few same-site pages that look like project or about pages."""
+async def fetch_site(
+    client: httpx2.AsyncClient, url: str, index: int, allowed: Callable[[str], bool] | None = None
+) -> list[SourceDoc]:
+    """The page itself plus up to a few same-site pages that look like project or about pages.
+
+    `allowed`, if given, says whether a URL may be read (e.g. robots.txt); others are skipped.
+    """
+    if allowed and not allowed(url):
+        raise FetchError(f"{url} asks automated readers not to visit it (robots.txt).")
     final, text, links = await _get_page(client, url)
     docs = [SourceDoc(id=f"web:{index}", kind="website", url=final, text=text[:PAGE_CHARS])]
     host = urlparse(final).hostname
@@ -167,7 +175,7 @@ async def fetch_site(client: httpx2.AsyncClient, url: str, index: int) -> list[S
     for href in links:
         full = urljoin(final, href).split("#")[0]
         if urlparse(full).hostname == host and full.rstrip("/") != final.rstrip("/") and PROJECT_HINT.search(full):
-            if full not in extra:
+            if full not in extra and (allowed is None or allowed(full)):
                 extra.append(full)
     for n, page in enumerate(extra[:MAX_EXTRA_PAGES], 1):
         try:

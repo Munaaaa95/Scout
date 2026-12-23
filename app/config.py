@@ -26,6 +26,7 @@ class Settings:
     job_feeds: list[str]
     company_boards: list[str]
     match_max_age_days: int
+    max_sends_per_day: int
 
 
 def get_settings() -> Settings:
@@ -35,6 +36,7 @@ def get_settings() -> Settings:
         job_feeds=_csv(os.getenv("SCOUT_JOB_FEEDS", "myjobmag,hotnigerianjobs")),
         company_boards=_csv(os.getenv("SCOUT_COMPANY_BOARDS", "greenhouse:moniepoint,ashby:lemfi,greenhouse:canonical")),
         match_max_age_days=int(os.getenv("SCOUT_MATCH_MAX_AGE_DAYS", "30")),
+        max_sends_per_day=int(os.getenv("SCOUT_MAX_SENDS_PER_DAY", "15")),
     )
 
 

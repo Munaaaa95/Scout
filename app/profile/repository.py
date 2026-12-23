@@ -67,3 +67,7 @@ def update(
 def get_raw_text(conn: sqlite3.Connection, profile_id: str) -> str | None:
     row = conn.execute("SELECT raw_text FROM profiles WHERE id = ?", (profile_id,)).fetchone()
     return row["raw_text"] if row else None
+
+
+def list_all(conn: sqlite3.Connection) -> list[ProfileOut]:
+    return [_row_to_out(r) for r in conn.execute("SELECT * FROM profiles ORDER BY created_at DESC")]

@@ -150,3 +150,42 @@ async def extract(*, system: str, user_content: str, schema: type[T]) -> T:
             last_error = exc
         log.warning("Model %s failed (%s); trying next model if any.", model, last_error)
     raise last_error
+
+
+async def search_grounded(prompt: str) -> list[tuple[str, str, str]]:
+    """Ask Gemini with Google Search. Returns only the statements Google ties to a web source,
+    as (statement, source url, source title). Statements without grounding are dropped."""
+    from google.genai import errors, types
+
+    last_error: LLMError | None = None
+    for model in get_gemini_models():
+        try:
+            response = await get_client().aio.models.generate_content(
+                model=model, contents=prompt,
+                config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())],
+                                                   temperature=0),
+            )
+        except errors.APIError as exc:
+            cls = LLMRateLimited if exc.code == 429 else LLMError
+            last_error = cls(f"Gemini search failed ({exc.code}): {exc.message}")
+            if exc.code not in _FALLBACK_CODES:
+                raise last_error from exc
+            continue
+        except httpx2.TransportError as exc:
+            last_error = LLMError(f"Gemini search to {model} failed: {type(exc).__name__}")
+            continue
+        meta = response.candidates[0].grounding_metadata if response.candidates else None
+        if not meta or not meta.grounding_supports or not meta.grounding_chunks:
+            return []
+        out, seen = [], set()
+        for support in meta.grounding_supports:
+            text = (support.segment.text or "").strip() if support.segment else ""
+            indices = support.grounding_chunk_indices or []
+            if not text or not indices or text in seen:
+                continue
+            chunk = meta.grounding_chunks[indices[0]]
+            if chunk.web and chunk.web.uri:
+                seen.add(text)
+                out.append((text, chunk.web.uri, chunk.web.title or ""))
+        return out
+    raise last_error or LLMError("No Gemini model configured.")

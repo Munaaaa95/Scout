@@ -2,6 +2,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
 
 from app import llm
 from app.deps import get_conn
@@ -54,6 +55,18 @@ async def upload_cv(request: Request, conn: sqlite3.Connection = Depends(get_con
         raise HTTPException(502, str(exc)) from exc
 
     return repository.create(conn, source_type=source_type, raw_text=text, profile=profile)
+
+
+class ProfileSummary(BaseModel):
+    id: str
+    full_name: str
+    created_at: str
+
+
+@router.get("", response_model=list[ProfileSummary], summary="All profiles, newest first")
+def list_profiles(conn: sqlite3.Connection = Depends(get_conn)) -> list[ProfileSummary]:
+    return [ProfileSummary(id=p.id, full_name=p.profile.full_name, created_at=p.created_at)
+            for p in repository.list_all(conn)]
 
 
 @router.get("/{profile_id}", response_model=ProfileOut)

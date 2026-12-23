@@ -138,7 +138,7 @@ def test_portfolio_api_needs_a_source(client, pdf_bytes):
 
 def test_gmail_message_and_status(tmp_path, monkeypatch):
     raw = gmail.build_message(to="hr@acme.com", subject="Hello", body="Hi there",
-                              attachment=("Ada CV.docx", b"PK\x03\x04data", "application/octet-stream"))
+                              attachments=[("Ada CV.docx", b"PK\x03\x04data", "application/octet-stream")])
     msg = email.message_from_bytes(base64.urlsafe_b64decode(raw))
     assert msg["To"] == "hr@acme.com" and msg["Subject"] == "Hello"
     parts = [p.get_filename() for p in msg.walk() if p.get_filename()]
@@ -146,3 +146,78 @@ def test_gmail_message_and_status(tmp_path, monkeypatch):
 
     monkeypatch.setenv("GMAIL_TOKEN_FILE", str(tmp_path / "none.json"))
     assert gmail.status()["connected"] is False
+
+
+# ---------- Gmail web sign-in ----------
+
+import json
+from urllib.parse import parse_qs, urlparse
+
+WEB_CLIENT = {"web": {
+    "client_id": "123.apps.googleusercontent.com", "client_secret": "shh",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth", "token_uri": "https://oauth2.googleapis.com/token",
+    "redirect_uris": ["http://localhost:8000/gmail/oauth/callback"],
+}}
+
+
+@pytest.fixture
+def gmail_files(tmp_path, monkeypatch):
+    secret = tmp_path / "client.json"
+    secret.write_text(json.dumps(WEB_CLIENT))
+    monkeypatch.setenv("GMAIL_CLIENT_SECRET_FILE", str(secret))
+    monkeypatch.setenv("GMAIL_TOKEN_FILE", str(tmp_path / "token.json"))
+    return secret
+
+
+def test_connect_redirects_to_google_with_pkce(client, gmail_files):
+    res = client.get("/gmail/connect", follow_redirects=False)
+    assert res.status_code == 307
+    url = urlparse(res.headers["location"])
+    q = parse_qs(url.query)
+    assert url.netloc == "accounts.google.com"
+    assert q["redirect_uri"] == ["http://localhost:8000/gmail/oauth/callback"]
+    assert q["scope"] == ["https://www.googleapis.com/auth/gmail.compose"]
+    assert q["access_type"] == ["offline"] and q["code_challenge_method"] == ["S256"]
+    assert q["state"][0] in gmail._pending
+
+
+def test_callback_rejects_unknown_state_and_denial(client, gmail_files):
+    assert "expired" in client.get("/gmail/oauth/callback?state=nope&code=x").text
+    denied = client.get("/gmail/oauth/callback?error=access_denied")
+    assert denied.status_code == 400 and "declined" in denied.text
+
+
+def test_desktop_client_file_rejected(client, gmail_files):
+    gmail_files.write_text(json.dumps({"installed": WEB_CLIENT["web"]}))
+    res = client.get("/gmail/connect", follow_redirects=False)
+    assert res.status_code == 500 and "Web application" in res.text
+
+
+def test_callback_completes_sign_in(client, gmail_files, monkeypatch):
+    start = client.get("/gmail/connect", follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    verifier = gmail._pending[state][0]
+    used = {}
+
+    class FakeCreds:
+        refresh_token = "r"
+        def to_json(self):
+            return '{"token": "t", "refresh_token": "r"}'
+
+    class FakeFlow:
+        credentials = FakeCreds()
+        def fetch_token(self, code):
+            used["code"] = code
+
+    def fake_flow(**kwargs):
+        used.update(kwargs)
+        return FakeFlow()
+
+    monkeypatch.setattr(gmail, "_flow", fake_flow)
+    monkeypatch.setattr(gmail, "profile_email", lambda: "ada@gmail.com")
+    res = client.get(f"/gmail/oauth/callback?state={state}&code=abc")
+    assert res.status_code == 200 and "ada@gmail.com" in res.text
+    assert used["code"] == "abc" and used["code_verifier"] == verifier and used["state"] == state
+    assert gmail.token_path().exists()
+    # The same link can't be replayed.
+    assert client.get(f"/gmail/oauth/callback?state={state}&code=abc").status_code == 400

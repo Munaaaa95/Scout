@@ -1,0 +1,438 @@
+"""Cold-email review queue: write, review and edit, approve, then send through Gmail.
+
+Follows Scout's email rules (app/prompts/email_rules.md):
+- every email waits for your approval of that exact version, unless you turn on
+  auto-send (PUT /settings), which approves and sends emails that pass every check;
+  emails Scout can't settle on its own still wait for you;
+- any edit puts an approved email back to draft, and sending always rebuilds the Gmail
+  draft from the approved text;
+- no passwords, ID or account numbers, and no leftover placeholders, can be approved;
+- a CV (and cover letter) is attached only when the posting asks for one by email,
+  unless you choose to; PDF unless the posting asks for Word;
+- never the same address twice about the same job or request, nobody on the
+  do-not-contact list, and only a few sends a day from your own account.
+"""
+
+import logging
+import re
+import sqlite3
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
+
+from app import llm, settings_store
+from app.config import get_settings
+from app.cover_letters import repository as letters
+from app.cover_letters.render import render as render_letter
+from app.deps import get_conn
+from app.outreach import gmail, repository
+from app.outreach.models import (
+    BlockedOut, BlockRequest, CompanyResearch, OutreachEdit, OutreachOut, OutreachRequest, Status,
+)
+from app.outreach.research import (
+    find_recipients, posting_requests_cv, posting_wants_cover_letter, posting_wants_docx, research, website_for,
+)
+from app.outreach.target import Target, TargetNotFound, load_target
+from app.outreach.writer import PLACEHOLDER, sensitive_problem, swap_attachment_line, write_email
+from app.profile import repository as profiles
+from app.profile.models import ProfileOut
+from app.tailoring import repository as tailored
+from app.tailoring.render import MEDIA_TYPES, filename, render
+
+router = APIRouter(tags=["outreach"])
+log = logging.getLogger(__name__)
+
+EDITABLE = ("draft", "approved")
+COLD_ATTACHMENT_WARNING = ("A CV is attached although the posting didn't ask for one by email. The email rules "
+                           "advise against attachments on a cold first contact (they may be treated as spam).")
+
+
+class OutreachError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def _http(exc: OutreachError) -> HTTPException:
+    return HTTPException(exc.status, exc.message)
+
+
+def _get(conn: sqlite3.Connection, outreach_id: str) -> OutreachOut:
+    found = repository.get(conn, outreach_id)
+    if not found:
+        raise HTTPException(404, "Email not found.")
+    return found
+
+
+def _target_of(conn: sqlite3.Connection, o: OutreachOut) -> Target:
+    return load_target(conn, o.profile_id, o.job_id, o.company_id)
+
+
+def _requested(target: Target, to_source: str | None) -> bool:
+    """Did the posting ask for a CV by email, to this address?"""
+    return to_source == "job posting" and posting_requests_cv(target.description)
+
+
+# ---------- drafting (shared by the API, uploaded company lists and auto-send) ----------
+
+async def draft_outreach(
+    conn: sqlite3.Connection, profile: ProfileOut, target: Target, *, to: str | None = None,
+    to_source: str | None = None, to_name: str | None = None, company_url: str | None = None,
+    attach_cv: bool | None = None, tailored_cv_id: str | None = None,
+) -> OutreachOut:
+    """Research, write, check and store one email; then auto-send it if that's on and it passes.
+
+    Raises OutreachError, or llm.LLMError if the email can't be written."""
+    if to and repository.is_blocked(conn, to):
+        raise OutreachError(409, f"{to} is on your do-not-contact list.")
+    if tailored_cv_id:
+        t = tailored.get(conn, tailored_cv_id)
+        if not t or t.profile_id != profile.id:
+            raise OutreachError(404, "Tailored CV not found for this profile.")
+        if t.job_id != target.job_id:
+            raise OutreachError(400, "That tailored CV was made for a different job.")
+    # The tailored CV supplies wording either way; whether it's attached follows the email rules.
+    explicit_cv = tailored_cv_id is not None
+    if target.job_id is not None:
+        tailored_cv_id = tailored_cv_id or repository.latest_tailored_cv(conn, profile.id, target.job_id)
+    cv = tailored.get(conn, tailored_cv_id).cv if tailored_cv_id else None
+
+    recipients = find_recipients(target.description)
+    allowed = [r for r in recipients if not repository.is_blocked(conn, r)]
+    if to:
+        to_source = to_source or "you"
+    elif allowed:
+        to, to_source = allowed[0], "job posting"
+    company_url = company_url or (target.url if target.kind == "company" else None) or website_for(to)
+
+    requested = _requested(target, to_source)
+    wants_cv = attach_cv if attach_cv is not None else (requested or explicit_cv)
+    attached = bool(wants_cv and cv is not None)
+    letter_id = repository.latest_cover_letter(conn, profile.id, target.job_id, target.company_id)
+    letter_attached = bool(attached and letter_id and posting_wants_cover_letter(target.description))
+
+    try:
+        found, site_text = await research(target, company_url, recipients)
+    except llm.LLMError as exc:  # research is a nice-to-have; write from the posting alone
+        found, site_text = CompanyResearch(website=company_url, recipients_found=recipients,
+                                           site_error=f"Couldn't research the company: {exc}"), ""
+    siwes = profile.preferences.siwes
+    subject, text, report = await write_email(
+        profile=profile.profile, raw_text=profiles.get_raw_text(conn, profile.id) or "",
+        portfolio=profile.portfolio, target=target, research=found, site_text=site_text, cv=cv,
+        match_reasons=repository.match_reasons(conn, profile.id, target.job_id),
+        attached=attached, letter_attached=letter_attached, to_name=to_name, siwes=siwes,
+    )
+
+    if not to:
+        why = "every address in it is on your do-not-contact list" if recipients else "no email address was given"
+        where = f" The posting takes applications at {target.url}." if target.kind == "job" and target.url else ""
+        report.hold_reasons.append(f"No recipient: {why}.{where} Add one (PUT /outreach/{{id}} with \"to\").")
+    if requested and cv is None:
+        report.warnings.append(
+            "The posting asks for a CV by email, but there's no tailored CV for this job yet. Create one with "
+            f"POST /profiles/{profile.id}/tailored-cvs, then PUT /outreach/{{id}} with \"attach_cv\": true.")
+    if requested and posting_wants_cover_letter(target.description) and not letter_id:
+        report.warnings.append("The posting asks for a cover letter. Write one (POST /profiles/{id}/cover-letters), "
+                               "then PUT /outreach/{id} with \"attach_cover_letter\": true.")
+    if attached and not requested:
+        report.warnings.append(COLD_ATTACHMENT_WARNING)
+        report.hold_reasons.append("An unrequested attachment needs your decision.")
+    if not to_name:
+        report.warnings.append("Greeting is 'Dear Hiring Team,'. If you know the recipient's name, edit it to "
+                               "'Dear Ms/Mr/Dr Surname,'.")
+    if found.site_error:
+        report.warnings.append(f"Company website not used: {found.site_error}")
+
+    o = repository.create(
+        conn, profile_id=profile.id, job_id=target.job_id, company_id=target.company_id, purpose=target.purpose,
+        tailored_cv_id=tailored_cv_id if attached else None, cover_letter_id=letter_id if letter_attached else None,
+        to=to, to_source=to_source, subject=subject, body=text, research=found, report=report,
+    )
+    return await maybe_auto_send(conn, o)
+
+
+async def maybe_auto_send(conn: sqlite3.Connection, o: OutreachOut) -> OutreachOut:
+    """With auto-send on, approve and send an email that passes every check. Otherwise leave it for review."""
+    if not settings_store.get(conn).auto_send or o.status != "draft":
+        return o
+    if o.report.hold_reasons or approval_problems(conn, o):
+        return o  # needs a person
+    if not repository.transition(conn, o.id, "draft", "approved", approved_at=repository.now(),
+                                 approved_by="auto-send"):
+        return _get(conn, o.id)
+    try:
+        return await send_now(conn, _get(conn, o.id))
+    except OutreachError as exc:  # e.g. daily cap, Gmail not connected: stays approved, error recorded
+        repository.update(conn, o.id, error=exc.message)
+        return _get(conn, o.id)
+
+
+# ---------- approval ----------
+
+def approval_problems(conn: sqlite3.Connection, o: OutreachOut) -> list[str]:
+    """What must be fixed before an email can be approved."""
+    problems = []
+    if not o.to:
+        problems.append('Add a recipient (PUT /outreach/{id} with "to").')
+    elif repository.is_blocked(conn, o.to):
+        problems.append(f"{o.to} is on your do-not-contact list.")
+    profile = profiles.get(conn, o.profile_id)
+    phone = profile.profile.phone if profile else None
+    for label, text in (("subject", o.subject), ("body", o.body)):
+        if m := PLACEHOLDER.search(text):
+            problems.append(f"The {label} still has a placeholder: {m.group(0)}")
+        if problem := sensitive_problem(text, phone):
+            problems.append(f"The {label} {problem}.")
+    if not re.match(r"\s*Dear\s+\S", o.body):
+        problems.append('Start the email with a greeting: "Dear Ms/Mr/Dr Surname," or "Dear Hiring Team,".')
+    return problems
+
+
+# ---------- sending ----------
+
+def _attachments(conn: sqlite3.Connection, o: OutreachOut) -> list[tuple[str, bytes, str]]:
+    target = _target_of(conn, o)
+    fmt = "docx" if posting_wants_docx(target.description) else "pdf"
+    out = []
+    if o.tailored_cv_id:
+        t = tailored.get(conn, o.tailored_cv_id)
+        if not t:
+            raise OutreachError(409, "The tailored CV for this email no longer exists; set attach_cv again.")
+        out.append((filename(t.cv, fmt), render(t.cv, fmt), MEDIA_TYPES[fmt]))
+    if o.cover_letter_id:
+        letter = letters.get(conn, o.cover_letter_id)
+        if not letter:
+            raise OutreachError(409, "The cover letter for this email no longer exists.")
+        out.append((filename(letter.letter, fmt, kind="Cover_Letter"), render_letter(letter.letter, fmt),
+                    MEDIA_TYPES[fmt]))
+    return out
+
+
+def _gmail_error(exc: Exception) -> OutreachError:
+    if isinstance(exc, gmail.GmailNotConnected):
+        return OutreachError(409, str(exc))
+    return OutreachError(502, str(exc))
+
+
+async def send_now(conn: sqlite3.Connection, o: OutreachOut) -> OutreachOut:
+    """Send an approved email. Raises OutreachError."""
+    if o.status == "sent":
+        raise OutreachError(409, "This email was already sent.")
+    if o.status != "approved":
+        raise OutreachError(409, f"Only approved emails can be sent; this one is {o.status}.")
+    if repository.is_blocked(conn, o.to):
+        raise OutreachError(409, f"{o.to} is on your do-not-contact list.")
+    if repository.already_sent(conn, o):
+        raise OutreachError(409, f"You've already emailed {o.to} about this.")
+    cap = get_settings().max_sends_per_day
+    if repository.sent_in_last_day(conn) >= cap:
+        raise OutreachError(429, f"Scout sends at most {cap} emails a day (SCOUT_MAX_SENDS_PER_DAY). Try tomorrow.")
+    attachments = _attachments(conn, o)
+    if not repository.transition(conn, o.id, "approved", "sending"):
+        raise OutreachError(409, "This email is already being sent or was changed.")
+
+    try:
+        # Send exactly the approved version: replace any Gmail draft (which may have been edited in Gmail).
+        if o.gmail_draft_id and not await run_in_threadpool(gmail.delete_draft, o.gmail_draft_id):
+            raise gmail.DraftGone(o.gmail_draft_id)
+        draft_id = await run_in_threadpool(
+            lambda: gmail.create_draft(to=o.to, subject=o.subject, body=o.body, attachments=attachments))
+        repository.update(conn, o.id, gmail_draft_id=draft_id)
+        message_id = await run_in_threadpool(gmail.send_draft_checked, draft_id)
+    except gmail.DraftGone:
+        # Gmail can't say whether it was sent or deleted there, so don't risk sending twice.
+        message = ("The Gmail draft for this email is gone: it was sent or deleted in Gmail. Check your Sent "
+                   "folder; if it wasn't sent, send again and Scout will make a new draft.")
+        repository.transition(conn, o.id, "sending", "approved", error=message, gmail_draft_id=None)
+        raise OutreachError(409, message)
+    except Exception as exc:
+        repository.transition(conn, o.id, "sending", "approved", error=str(exc))
+        raise _gmail_error(exc) from exc
+
+    repository.transition(conn, o.id, "sending", "sent", gmail_message_id=message_id,
+                          sent_at=repository.now(), error=None)
+    return _get(conn, o.id)
+
+
+# ---------- routes ----------
+
+@router.post(
+    "/profiles/{profile_id}/outreach", response_model=OutreachOut, status_code=201,
+    summary="Research the company and draft a fact-checked cold email for a job or uploaded company",
+)
+async def create(profile_id: str, body: OutreachRequest, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
+    profile = profiles.get(conn, profile_id)
+    if not profile:
+        raise HTTPException(404, "Profile not found.")
+    try:
+        target = load_target(conn, profile_id, body.job_id, body.company_id)
+    except TargetNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    to, to_source, to_name = body.to, None, body.to_name
+    if target.kind == "company" and not to:
+        row = conn.execute("SELECT email, contact_name FROM companies WHERE id = ?", (target.company_id,)).fetchone()
+        to, to_source, to_name = row["email"], "your list" if row["email"] else None, to_name or row["contact_name"]
+    try:
+        return await draft_outreach(conn, profile, target, to=to, to_source=to_source, to_name=to_name,
+                                    company_url=body.company_url, attach_cv=body.attach_cv,
+                                    tailored_cv_id=body.tailored_cv_id)
+    except OutreachError as exc:
+        raise _http(exc) from exc
+    except llm.LLMRateLimited as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except llm.LLMError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.get("/profiles/{profile_id}/outreach", response_model=list[OutreachOut],
+            summary="Cold emails for this profile, newest first; filter by status to see the review queue")
+def list_for_profile(
+    profile_id: str, status: Status | None = Query(None), conn: sqlite3.Connection = Depends(get_conn)
+) -> list[OutreachOut]:
+    if not profiles.get(conn, profile_id):
+        raise HTTPException(404, "Profile not found.")
+    return repository.list_for_profile(conn, profile_id, status)
+
+
+@router.get("/outreach/{outreach_id}", response_model=OutreachOut)
+def get_one(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
+    return _get(conn, outreach_id)
+
+
+def _forget_gmail_draft(draft_id: str | None) -> None:
+    if not draft_id:
+        return
+    try:
+        gmail.delete_draft(draft_id)
+    except Exception as exc:  # not connected, network: the stale draft just stays in Gmail
+        log.warning("Couldn't delete Gmail draft %s: %s", draft_id, exc)
+
+
+@router.put("/outreach/{outreach_id}", response_model=OutreachOut,
+            summary="Edit recipient, subject, body or attachments; an approved email goes back to draft")
+async def edit(outreach_id: str, body: OutreachEdit, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
+    o = _get(conn, outreach_id)
+    if o.status not in EDITABLE:
+        raise HTTPException(409, f"This email is {o.status} and can't be edited.")
+    fields: dict = {}
+    if body.to is not None and body.to != o.to:
+        if repository.is_blocked(conn, body.to):
+            raise HTTPException(409, f"{body.to} is on your do-not-contact list.")
+        fields.update(to_email=body.to, to_source="you")
+    if body.subject is not None and body.subject != o.subject:
+        fields["subject"] = body.subject
+    if body.body is not None and body.body != o.body:
+        fields["body"] = body.body
+
+    report = o.report
+    cv_id, letter_id = o.tailored_cv_id, o.cover_letter_id
+    if body.attach_cv is False:
+        cv_id = letter_id = None
+    elif body.attach_cv and not cv_id:
+        cv_id = repository.latest_tailored_cv(conn, o.profile_id, o.job_id) if o.job_id is not None else None
+        if not cv_id:
+            raise HTTPException(400, "There's no tailored CV for this job yet. Create one first.")
+    if body.attach_cover_letter is False:
+        letter_id = None
+    elif body.attach_cover_letter and not letter_id:
+        letter_id = repository.latest_cover_letter(conn, o.profile_id, o.job_id, o.company_id)
+        if not letter_id:
+            raise HTTPException(400, "There's no cover letter for this yet. Write one first.")
+    if (cv_id, letter_id) != (o.tailored_cv_id, o.cover_letter_id):
+        fields.update(tailored_cv_id=cv_id, cover_letter_id=letter_id,
+                      body=swap_attachment_line(fields.get("body", o.body), cv=bool(cv_id), letter=bool(letter_id)))
+        target = _target_of(conn, o)
+        cold = (cv_id or letter_id) and not _requested(target, fields.get("to_source", o.to_source))
+        report.warnings = [w for w in report.warnings if w != COLD_ATTACHMENT_WARNING]
+        if cold:
+            report.warnings.append(COLD_ATTACHMENT_WARNING)
+    if not fields:
+        return o
+    fields["report"] = report.model_dump_json()
+    await run_in_threadpool(_forget_gmail_draft, o.gmail_draft_id)
+    return repository.update(conn, outreach_id, **fields, status="draft", approved_at=None, approved_by=None,
+                             gmail_draft_id=None)
+
+
+@router.post("/outreach/{outreach_id}/approve", response_model=OutreachOut,
+             summary="Mark this exact version as reviewed and ready to send (doesn't send it)")
+def approve(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
+    o = _get(conn, outreach_id)
+    if o.status == "approved":
+        return o
+    if o.status != "draft":
+        raise HTTPException(409, f"This email is {o.status}.")
+    problems = approval_problems(conn, o)
+    if problems:
+        raise HTTPException(400, " ".join(problems))
+    if not repository.transition(conn, outreach_id, "draft", "approved", approved_at=repository.now(),
+                                 approved_by="you"):
+        raise HTTPException(409, "This email changed while you were approving it; review it again.")
+    return _get(conn, outreach_id)
+
+
+@router.post("/outreach/{outreach_id}/discard", response_model=OutreachOut, summary="Drop this email")
+async def discard(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
+    o = _get(conn, outreach_id)
+    if o.status not in EDITABLE:
+        raise HTTPException(409, f"This email is {o.status}.")
+    await run_in_threadpool(_forget_gmail_draft, o.gmail_draft_id)
+    if not repository.transition(conn, outreach_id, o.status, "discarded", gmail_draft_id=None):
+        raise HTTPException(409, "This email changed meanwhile; try again.")
+    return _get(conn, outreach_id)
+
+
+@router.post("/outreach/{outreach_id}/gmail-draft", response_model=OutreachOut,
+             summary="Put the email in your Gmail Drafts to look at it there (doesn't send it)")
+async def to_gmail_draft(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
+    o = _get(conn, outreach_id)
+    if o.status not in EDITABLE:
+        raise HTTPException(409, f"This email is {o.status}.")
+    if not o.to:
+        raise HTTPException(400, "Add a recipient first (PUT /outreach/{id} with \"to\").")
+    try:
+        attachments = _attachments(conn, o)
+        await run_in_threadpool(_forget_gmail_draft, o.gmail_draft_id)
+        draft_id = await run_in_threadpool(
+            lambda: gmail.create_draft(to=o.to, subject=o.subject, body=o.body, attachments=attachments))
+    except OutreachError as exc:
+        raise _http(exc) from exc
+    except Exception as exc:
+        raise _http(_gmail_error(exc)) from exc
+    return repository.update(conn, outreach_id, gmail_draft_id=draft_id)
+
+
+@router.post("/outreach/{outreach_id}/send", response_model=OutreachOut,
+             summary="Send an approved email from your Gmail")
+async def send(
+    outreach_id: str,
+    confirm: bool = Body(False, embed=True, description="Must be true: you've read the email and want it sent."),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> OutreachOut:
+    o = _get(conn, outreach_id)
+    if not confirm:
+        raise HTTPException(400, 'Sending needs {"confirm": true}.')
+    try:
+        return await send_now(conn, o)
+    except OutreachError as exc:
+        raise _http(exc) from exc
+
+
+# ---------- do-not-contact list ----------
+
+@router.get("/do-not-contact", response_model=list[BlockedOut], summary="Addresses and domains Scout won't email")
+def list_blocked(conn: sqlite3.Connection = Depends(get_conn)) -> list[BlockedOut]:
+    return repository.blocked_list(conn)
+
+
+@router.post("/do-not-contact", response_model=BlockedOut, status_code=201,
+             summary="Never email this address (or '@domain') again, e.g. after a no, a removal request or a bounce")
+def block(body: BlockRequest, conn: sqlite3.Connection = Depends(get_conn)) -> BlockedOut:
+    return repository.block(conn, body.address, body.reason)
+
+
+@router.delete("/do-not-contact/{address}", status_code=204, summary="Take an address off the list")
+def unblock(address: str, conn: sqlite3.Connection = Depends(get_conn)) -> None:
+    if not repository.unblock(conn, address):
+        raise HTTPException(404, "Not on the list.")

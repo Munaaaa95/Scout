@@ -37,6 +37,11 @@ class TailoringDraft(BaseModel):
         default_factory=list, description="Up to 3 portfolio items that best show what this job needs."
     )
     notes: list[str] = Field(default_factory=list, description="Briefly, what was emphasised for this job and why.")
+    section_order: list[str] = Field(
+        default_factory=list,
+        description="Sections in order of importance for this job, from: summary, skills, experience, projects, "
+                    "education, certifications, languages.",
+    )
 
 
 # ---------- what the verifier returns ----------
@@ -69,6 +74,7 @@ class TailoredCV(BaseModel):
     education: list[Education] = []
     certifications: list[str] = []
     languages: list[str] = []
+    section_order: list[str] = []  # empty: the default order (see render.SECTIONS)
 
 
 class Correction(BaseModel):
@@ -82,6 +88,7 @@ class FactCheckReport(BaseModel):
     corrections: list[Correction] = []
     dropped_skills: list[str] = []
     notes: list[str] = []  # the model's own notes on what it emphasised
+    warnings: list[str] = []  # CV-rule issues Scout can't fix without changing facts: for you to look at
 
 
 class TailorRequest(BaseModel):

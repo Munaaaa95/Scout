@@ -66,7 +66,9 @@ def test_honest_draft_is_used_and_facts_are_copied(monkeypatch):
     cv, report, claims = run(monkeypatch, draft, rejected={})
     assert cv.headline == "Python Backend Engineer"
     assert cv.skills == ["Python", "Docker", "FastAPI", "PostgreSQL"]  # relevant first, original spelling, none lost
-    assert cv.experience[0].highlights == ["Developed a Python reconciliation service processing 2M payments a day"]
+    # The rules want 3-5 bullets per role, so the unused original bullet is added back after the tailored one.
+    assert cv.experience[0].highlights == ["Developed a Python reconciliation service processing 2M payments a day",
+                                           "Cut settlement report generation time from 40 min to 3 min"]
     assert (cv.experience[0].title, cv.experience[0].company, cv.experience[0].is_current) == ("Backend Engineer", "Paystack", True)
     assert cv.education == PROFILE.education
     assert report.corrections == [] and report.notes == ["Led with Python."]
@@ -120,9 +122,13 @@ def test_render_docx():
     doc = docx.Document(io.BytesIO(render_docx(cv)))
     text = [p.text for p in doc.paragraphs]
     assert text[0] == "Ada Obi"
-    assert "EXPERIENCE" in text and "Wrote REST APIs in Django" in text
-    assert any("Jan 2022 - Present" in t for t in text)
-    assert filename(cv, "Canonical / Ltd") == "Ada Obi CV - Canonical  Ltd.docx"
+    assert "Experience" in text and "Wrote REST APIs in Django" in text
+    assert "Backend Engineer\tJan 2022 – Present" in text  # dates right-aligned on a tab stop, LaTeX style
+    heading = doc.paragraphs[text.index("Experience")]
+    assert heading.runs[0].font.small_caps and heading._p.pPr.find(
+        "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pBdr") is not None  # rule under heading
+    assert filename(cv) == "Ada_Obi_CV.pdf" and filename(cv, "docx") == "Ada_Obi_CV.docx"
+    assert filename(TailoredCV(full_name="Chiamaka O'Neil-Eze"), "tex") == "Chiamaka_ONeil-Eze_CV.tex"
 
 
 def test_tailoring_api(client, pdf_bytes, monkeypatch):
@@ -146,7 +152,7 @@ def test_tailoring_api(client, pdf_bytes, monkeypatch):
     assert [t["id"] for t in client.get(f"/profiles/{pid}/tailored-cvs").json()] == [tid]
     d = client.get(f"/tailored-cvs/{tid}/docx")
     assert d.status_code == 200 and d.content[:2] == b"PK"
-    assert 'filename="Ada Obi CV - Canonical.docx"' in d.headers["content-disposition"]
+    assert 'filename="Ada_Obi_CV.docx"' in d.headers["content-disposition"]
 
 
 def test_portfolio_projects_and_skills(monkeypatch):
@@ -185,3 +191,79 @@ def test_portfolio_projects_and_skills(monkeypatch):
         ("recon", "Payment reconciliation API", "https://github.com/ada/recon"),  # reverted: 500 isn't in the source
     ]
     assert any("500" in c.reason for c in report.corrections)
+
+
+# ---------- Scout CV rules (app/prompts/cv_rules.md) ----------
+
+def test_writer_prompt_includes_cv_rules():
+    prompt = tailor_mod.writer_prompt()
+    assert "<scout_cv_rules>" in prompt and "Responsible for" in prompt
+
+
+def test_style_rules_revert_bullets_and_bullet_count(monkeypatch):
+    profile = PROFILE.model_copy(update={"experience": [
+        Experience(title="Backend Engineer", company="Paystack", start_date="Jan 2022", is_current=True,
+                   highlights=[f"Built service {n}." for n in "ABCDEFG"]),
+    ]})
+    draft = TailoringDraft(skills=[], roles=[DraftRole(role_index=0, bullets=[
+        DraftBullet(text="Responsible for building service A", sources=[0]),
+        DraftBullet(text="I built service B", sources=[1]),
+        DraftBullet(text="Built [service] C", sources=[2]),
+        DraftBullet(text="Shipped service D.", sources=[3]),
+        DraftBullet(text="Shipped service E", sources=[4]),
+        DraftBullet(text="Shipped service F", sources=[5]),
+    ])], section_order=["experience", "Skills", "bogus", "experience"])
+
+    async def fake_extract(*, system, user_content, schema):
+        if schema is TailoringDraft:
+            return draft
+        import json, re
+        claims = json.loads(re.search(r"<claims>\n(.*)\n</claims>", user_content, re.S).group(1))
+        return VerificationResult(verdicts=[ClaimVerdict(claim_id=c["claim_id"], supported=True) for c in claims])
+
+    monkeypatch.setattr(llm, "extract", fake_extract)
+    cv, report = asyncio.run(tailor_mod.tailor(profile, "raw", JOB))
+    # First three reverted to originals, end periods dropped, capped at 5 bullets.
+    assert cv.experience[0].highlights == ["Built service A", "Built service B", "Built service C",
+                                           "Shipped service D", "Shipped service E"]
+    reasons = " | ".join(c.reason for c in report.corrections)
+    assert "Responsible for" in reasons and "first-person pronoun" in reasons and "placeholder" in reasons
+    assert cv.section_order[:2] == ["experience", "skills"] and "bogus" not in cv.section_order
+    assert len(cv.section_order) == 7
+    assert any("no measurable result" in w for w in report.warnings)
+
+
+def test_rule_warnings():
+    profile = PROFILE.model_copy(update={"experience": [
+        Experience(title="Intern", company="Andela", start_date="2019", end_date="June 2020",
+                   highlights=["Responsible for testing"]),
+        Experience(title="Engineer", company="Paystack", start_date="Jan 2022", is_current=True,
+                   highlights=["Cut costs by 5%"]),
+    ]})
+    cv = TailoredCV(full_name="Ada Obi", experience=profile.experience)
+    warnings = " | ".join(tailor_mod.rule_warnings(cv, profile))
+    assert "'Responsible for testing' starts with 'Responsible for'" in warnings
+    assert "mixed formats" in warnings and "reverse chronological" in warnings
+    assert "1 bullet(s) have no measurable result" in warnings
+    long_cv = TailoredCV(full_name="Ada", experience=[profile.experience[1].model_copy(
+        update={"highlights": ["Built a thing " * 25] * 60})])
+    assert "the CV rules allow at most 2" in " ".join(tailor_mod.rule_warnings(long_cv, profile))
+
+
+def test_spelled_numbers_in_source_allow_numerals():
+    assert tailor_mod.unsupported_numbers("Led 5 engineers", "worked with five engineers") == set()
+    assert tailor_mod.unsupported_numbers("Led five engineers", "worked with engineers") == set()  # words ignored
+    assert tailor_mod.unsupported_numbers("Led 6 engineers", "worked with five engineers") == {"6"}
+
+
+def test_render_follows_section_order():
+    cv = TailoredCV(full_name="Ada Obi", skills=["Python"], education=PROFILE.education,
+                    experience=PROFILE.experience, section_order=["education", "experience"])
+    text = [p.text for p in docx.Document(io.BytesIO(render_docx(cv))).paragraphs]
+    assert text.index("Education") < text.index("Experience") < text.index("Skills")
+    from app.tailoring.render import render_pdf, render_tex
+    import pymupdf
+    pdf_text = pymupdf.open("pdf", render_pdf(cv))[0].get_text()
+    assert pdf_text.index("DUCATION") < pdf_text.index("XPERIENCE") < pdf_text.index("KILLS")
+    tex = render_tex(cv)
+    assert tex.index(r"\section{Education}") < tex.index(r"\section{Experience}") and r"\end{document}" in tex

@@ -10,7 +10,10 @@ AI-powered job finder and applier. Scout reads your CV, finds roles that fit, ta
 | 2. Job discovery: Nigerian boards (MyJobMag, HotNigerianJobs) + company boards (Greenhouse / Lever / Ashby) | ✅ Done |
 | 3. Matching: filters → keyword pre-filter → Gemini embeddings shortlist → Gemini scores with reasons and gaps | ✅ Done |
 | 4. CV tailoring: rephrase/reorder only, every change fact-checked, DOCX export | ✅ Done |
-| 5. Outreach (company research, tailored email, review queue, send) | Planned |
+| 5. Outreach: company research, fact-checked cold email, review queue, send via Gmail | ✅ Done |
+| 6. Cover letters, LaTeX-format CVs (PDF / LaTeX / DOCX, up to two pages) | ✅ Done |
+| 7. Company lists (CSV / Excel), unsolicited job / internship / SIWES emails, auto-send | ✅ Done |
+| 8. Application tracker dashboard | ✅ Done |
 
 ## Setup
 
@@ -28,6 +31,8 @@ Gemini: create a key at https://aistudio.google.com/apikey and set `GEMINI_API_K
 ```bash
 uvicorn app.main:app --reload
 ```
+
+Dashboard: http://localhost:8000/ (applications and their stages, review queue, company uploads, do-not-contact list, settings)
 
 Interactive API docs: http://127.0.0.1:8000/docs
 
@@ -53,10 +58,31 @@ curl -X POST http://127.0.0.1:8000/profiles --data-binary @cv.pdf -H "Content-Ty
 | POST | `/profiles/{id}/tailored-cvs` | Tailor the CV to a job (`job_id`) |
 | GET | `/profiles/{id}/tailored-cvs` | Tailored CVs for this profile |
 | GET | `/tailored-cvs/{id}` | One tailored CV with its fact-check report |
-| GET | `/tailored-cvs/{id}/docx` | Download it as a Word document |
+| GET | `/tailored-cvs/{id}/{pdf,tex,docx}` | Download it: PDF and DOCX in the LaTeX layout, or the LaTeX source for Overleaf |
 | POST | `/profiles/{id}/portfolio` | Read your GitHub and portfolio sites (from CV links, or `github_username` / `urls`) |
 | PUT | `/profiles/{id}/portfolio` | Edit or remove portfolio items |
+| GET | `/gmail/connect` | Open in a browser to connect Gmail |
 | GET | `/gmail/status` | Whether Gmail is connected |
+| POST | `/profiles/{id}/outreach` | Research the company and draft a cold email for a posted job (`job_id`) or an uploaded company (`company_id`); optional `to`, `to_name`, `attach_cv`, `tailored_cv_id`, `company_url`. Sent only if auto-send is on and it passes every check |
+| POST | `/profiles/{id}/cover-letters` | Write a cover letter for a job (`job_id`) or uploaded company (`company_id`), optional `to_name` |
+| GET | `/cover-letters/{id}`, `/cover-letters/{id}/{pdf,tex,docx}` | Read or download it (same layout as the CV) |
+| PUT | `/cover-letters/{id}` | Edit its greeting, recipient or paragraphs |
+| POST | `/profiles/{id}/company-lists` | Upload a CSV or .xlsx of companies (raw body; `purpose` = job / internship / siwes, optional `role`); each is researched and gets a drafted email |
+| GET | `/profiles/{id}/company-lists`, `/company-lists/{id}` | Upload progress, company by company; `POST /company-lists/{id}/retry` retries failures |
+| GET | `/profiles/{id}/tracker` | Every application and its stage |
+| PUT | `/profiles/{id}/tracker/{job-12 or company-3}` | Record the outcome: applied, replied, interview, offer, rejected, no_response, withdrawn |
+| GET / PUT | `/settings` | Auto-send on or off |
+| GET | `/status` | Gemini, Gmail, auto-send, sends today, jobs stored, review queue size |
+| GET | `/profiles` | All profiles |
+| GET | `/profiles/{id}/outreach` | Your emails, newest first (`status=draft` is the review queue) |
+| GET | `/outreach/{id}` | One email with its research and fact-check report |
+| PUT | `/outreach/{id}` | Edit `to`, `subject`, `body` or `attach_cv`; an approved email goes back to draft |
+| POST | `/outreach/{id}/approve` | Mark it reviewed and ready (doesn't send) |
+| POST | `/outreach/{id}/gmail-draft` | Put it in your Gmail Drafts to look at it there |
+| POST | `/outreach/{id}/send` | Send an approved email (`{"confirm": true}`) |
+| POST | `/outreach/{id}/discard` | Drop it |
+| GET / POST | `/do-not-contact` | List, or add an address or `@domain` Scout must never email (after a no, a removal request or a bounce) |
+| DELETE | `/do-not-contact/{address}` | Take it off the list |
 
 ## Layout
 
@@ -71,7 +97,14 @@ app/
   matching/       shortlist (filters, keywords, embeddings), Gemini scoring, routes
   tailoring/      CV tailoring, fact-checking, DOCX rendering, routes
   portfolio/      GitHub + website reading, project extraction, routes
-  outreach/       Gmail access (drafts and sending)
+  outreach/       Gmail access, company research (website or Google search), email writer + fact-check, review queue, auto-send
+  cover_letters/  cover-letter writer, fact-check, rendering
+  companies/      CSV / Excel company lists, processed in the background
+  tracker/        application stages, outcomes, status, settings, the dashboard route
+  documents.py    the shared LaTeX résumé layout: .tex source, PDF, DOCX
+  static/         dashboard.html (plain HTML + JavaScript, no build step)
+  prompts/        Scout's writing rules (cv_rules.md, email_rules.md), given to Gemini and enforced in code
+docs/SOURCES.md   where each writing rule comes from, and how well it's verified
 tests/            pytest (Gemini is stubbed; no network needed)
 ```
 
@@ -79,11 +112,39 @@ tests/            pytest (Gemini is stubbed; no network needed)
 
 Scout asks only for Gmail's *compose* permission: it can create drafts and send them, but can't read your mail.
 
-1. Put the OAuth client file from Google Cloud Console at `secrets/gmail_client_secret.json` (git-ignored).
-2. `python -m app.outreach.gmail auth` signs you in (opens a browser).
+1. In Google Cloud Console create an OAuth client of type **Web application** with the authorised redirect URI `http://localhost:8000/gmail/oauth/callback`, download its JSON, and save it as `secrets/gmail_client_secret.json` (git-ignored).
+2. Start Scout and open http://localhost:8000/gmail/connect to sign in.
 3. `python -m app.outreach.gmail test-draft` puts a test draft in your Drafts folder.
 
 While the Google Cloud app is in *Testing* mode, Google expires the sign-in after 7 days; run step 2 again when Scout says so.
+
+## How cold emails work
+
+1. **Who to write to.** An address printed in the job posting (hiring addresses like careers@ first; job-board, no-reply and do-not-contact addresses skipped), or one you give. Scout never guesses addresses. Give `to_name` (e.g. "Ms Okafor") to greet a person; otherwise it's "Dear Hiring Team,".
+2. **Company research.** Scout reads the company website (`company_url`, or the recipient's domain unless it's webmail), but only pages its robots.txt allows: the home page and a few about/work pages. Gemini notes facts about the company; each must cite a page that was read and contain no numbers the page doesn't.
+3. **Writing.** Scout writes the fixed parts: subject `Application: Role - Full Name`, greeting, attachment line, thanks, and signature (name, phone, email, LinkedIn/portfolio). Gemini writes only the opening (who you are, why you're writing, one true company detail), one or two proof paragraphs from your CV, and a single ask.
+4. **Checks.** Contractions are expanded; paragraphs stay at four sentences or fewer; the exact role is always named; a second ask, attachment talk, placeholders, all-caps words, new numbers, and passwords or ID/account numbers are removed. Every remaining sentence goes through a second Gemini pass against your CV, the posting and the research; unsupported ones are removed. All removals are listed in the report, and an email over about 150 words gets a warning.
+5. **Attachments.** Your tailored CV is attached only when the posting asks for a CV by email; otherwise the email offers to send it, since unexpected attachments from strangers look like spam. You can override with `attach_cv` (the attachment line follows).
+6. **Unsolicited emails (companies with no posting).** The email says exactly what you're asking for, so one email is both the inquiry and the cold email: Scout writes the subject (`SIWES Internship Inquiry - Name, Course, Institution`, `Internship Inquiry: Area - Name`, `Job Inquiry: Role - Name`) and the ask, as a question about whether it's possible rather than assuming an opening. SIWES emails also state your level, the placement's duration and dates, and the documents your institution provides (set them under Settings in the dashboard, or `siwes` in preferences); if any are missing the email waits for you.
+7. **Review, approve, send.** Emails start as `draft`. Edit if you like (your own edits aren't fact-checked), then `approve`, then `send` with `{"confirm": true}`. Approval is refused while the email has a placeholder, a password or ID/account number, no greeting, no recipient, or a blocked recipient. Any edit after approval returns it to draft, and sending always rebuilds the Gmail draft from the approved text, so edits made in Gmail aren't sent. Scout won't email the same address about the same job twice, never emails the do-not-contact list, and sends at most `SCOUT_MAX_SENDS_PER_DAY` (default 15) a day from your own account.
+
+**Auto-send** (off by default; the dashboard's Settings, or `PUT /settings`): emails that pass every check are approved and sent as soon as they're drafted, marked `approved_by: auto-send`. Emails with no recipient, missing SIWES details, or an attachment the posting didn't ask for still wait in your review queue, and the daily cap and do-not-contact list still apply.
+
+**Do-not-contact list:** addresses, or whole domains written `@company.com`, that Scout must never email. Add someone when they say no, ask not to be contacted, or an email to them bounces. Drafts to them can't be approved or sent, and uploaded rows for them are skipped.
+
+If you put an email in Gmail Drafts and then send or delete it in Gmail, Scout won't resend it: it asks you to check your Sent folder first. Scout can't read your inbox (compose permission only), so add bounces and "please stop" replies to the do-not-contact list yourself.
+
+## Company lists
+
+Upload a CSV or Excel (.xlsx) sheet from the dashboard or `POST /profiles/{id}/company-lists`. Columns are matched by name: **Company** (required), **Email**, **Website**, **Contact name**, **Role or area**, **Purpose** (job / internship / SIWES; rows without one use the upload's `purpose`). Up to 100 companies per upload. Scout works through them one at a time in the background (picking up after a restart): it reads each company's website where robots.txt allows, otherwise looks the company up with Gemini's Google Search and keeps only statements Google ties to a source, then drafts the email.
+
+## Cover letters
+
+Written to the cover-letter section of the CV rules: "Dear Ms Okafor:" or "Dear Hiring Team:" (never "To whom it may concern"), the exact role and company, where the posting was found, one or two specific examples matched to the posting, your phone and email, thanks. The fact-checker also removes generic sentences that could sit in anyone's letter. One page; same layout and font as the CV. When a posting asks for a CV and cover letter by email, both are attached.
+
+## Application tracker
+
+Each posted job you matched (score 55+) or worked on, and each uploaded company, is an application. Its stage is the furthest of: found → matched → application started (CV tailored or cover letter written) → email drafted → email approved → email sent; or the outcome you record (applied, replied, interviewing, offer, rejected, no response, withdrawn; the last four count as finished).
 
 ## Tests
 
@@ -98,13 +159,20 @@ pytest
 3. **Embeddings:** Gemini embeds those jobs (cached, so only new or changed jobs are embedded again) and ranks them by similarity to the profile. Sized to stay inside the free tier; Scout waits and retries when Gemini says so.
 4. **Scoring:** the top `shortlist` jobs (max 4 per company) go to Gemini in batches of 8. Each gets a 0-100 score, a verdict (strong 80+, possible 55-79, weak), reasons citing the CV, and gaps. Scores are reused until the profile or preferences change.
 
+## Writing rules
+
+CVs and emails follow `app/prompts/cv_rules.md` and `app/prompts/email_rules.md` (sources and caveats in `docs/SOURCES.md`). Gemini gets each file in full; Scout enforces in code the checks that can be checked, and reports the ones it can't fix without changing your facts. Edit the files to change the rules.
+
 ## How CV tailoring stays truthful
 
 - Titles, companies, dates, education, certifications and languages are copied from your profile; the model never writes them. Every role stays, in its original order.
 - Skills can only come from your own skill list (others are dropped and reported).
-- Each rewritten bullet must cite the original bullet(s) it's based on and contain no numbers they don't.
+- Each rewritten bullet must cite the original bullet(s) it's based on and contain no numbers they don't. Scout never estimates a metric: bullets without a measurable result are listed so you can add the real number to your profile.
 - A second Gemini pass checks every bullet, the headline, the summary and project descriptions against your original CV. Anything that adds a fact, a tool, an outcome or inflated seniority is replaced with your original wording.
+- CVs use the classic LaTeX résumé layout, up to two pages (checked on the rendered PDF), downloadable as PDF, LaTeX source (`.tex`, compiles on Overleaf) or DOCX. Emails attach PDF unless the posting asks for Word.
 - Projects and technologies from your GitHub or portfolio site can be added; each is checked against the text it came from (README, repo details, site pages).
+- CV rules enforced: a bullet that starts with "Responsible for", "Duties included" or "Helped with", uses "I/my/we", or has a placeholder is replaced with your original; 3 to 5 bullets per role (extras cut, unused originals added back); no end periods; sections ordered by importance for the job with standard headings; single column, named `Firstname_Lastname_CV.pdf` (or `.docx` / `.tex`).
+- Warnings for what only you can fix: original bullets that break the style rules, mixed date formats, roles not newest-first, and a CV that runs past two pages.
 - The report lists every correction and why. If the fact-check itself fails, no CV is produced.
 
 ## Job sources
