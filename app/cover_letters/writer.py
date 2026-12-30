@@ -114,8 +114,8 @@ async def write_letter(
         text, missing = w.siwes_paragraph(profile, siwes)
         paragraphs.append(text)
         if missing:
-            report.warnings.append(f"SIWES details missing: {', '.join(missing)}. Set them with "
-                                   "PUT /profiles/{id}/preferences (\"siwes\").")
+            report.warnings.append(f"SIWES details missing: {', '.join(missing)}. "
+                                   "Add them in Settings.")
     paragraphs += [c for p in body for c in w.chunks(p)]
     interest = kept["interest"][0] if kept.get("interest") else \
         f"I would welcome the chance to bring this experience to the {target.label}" + \

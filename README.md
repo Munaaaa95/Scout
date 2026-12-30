@@ -1,6 +1,6 @@
 # Scout
 
-AI-powered job finder and applier. Scout reads your CV, finds roles that fit, tailors your CV to each role, and drafts cold emails tailored to each company. You review everything before it goes out.
+AI-powered job finder and applier. Scout reads your CV, finds roles that fit, tailors your CV to each role, and drafts cold emails tailored to each company. You approve every email before it goes out, unless you turn on auto-send.
 
 ## Status
 
@@ -22,6 +22,10 @@ python -m venv .venv
 .venv\Scripts\activate          # Windows
 pip install -r requirements.txt
 copy .env.example .env          # then fill it in
+cd frontend                     # the web app (needs Node.js 22.12 or newer)
+npm install
+npm run build
+cd ..
 ```
 
 Gemini: create a key at https://aistudio.google.com/apikey and set `GEMINI_API_KEY` in `.env`.
@@ -32,7 +36,7 @@ Gemini: create a key at https://aistudio.google.com/apikey and set `GEMINI_API_K
 uvicorn app.main:app --reload
 ```
 
-Dashboard: http://localhost:8000/ (applications and their stages, review queue, company uploads, do-not-contact list, settings)
+Web app: http://localhost:8000/ (upload your CV, preferences, jobs and matches, applications, emails, company lists, settings). Run `npm run build` in `frontend/` again after changing it. To work on it with live reload, keep Scout running, run `npm run dev` in `frontend/` and open http://localhost:5173/. Until it's built, Scout shows a simpler built-in dashboard.
 
 Interactive API docs: http://127.0.0.1:8000/docs
 
@@ -102,8 +106,9 @@ app/
   companies/      CSV / Excel company lists, processed in the background
   tracker/        application stages, outcomes, status, settings, the dashboard route
   documents.py    the shared LaTeX résumé layout: .tex source, PDF, DOCX
-  static/         dashboard.html (plain HTML + JavaScript, no build step)
+  static/         dashboard.html (basic dashboard, shown until the web app is built)
   prompts/        Scout's writing rules (cv_rules.md, email_rules.md), given to Gemini and enforced in code
+frontend/         the web app (React, Vite); Scout serves frontend/dist
 docs/SOURCES.md   where each writing rule comes from, and how well it's verified
 tests/            pytest (Gemini is stubbed; no network needed)
 ```
@@ -112,7 +117,7 @@ tests/            pytest (Gemini is stubbed; no network needed)
 
 Scout asks only for Gmail's *compose* permission: it can create drafts and send them, but can't read your mail.
 
-1. In Google Cloud Console create an OAuth client of type **Web application** with the authorised redirect URI `http://localhost:8000/gmail/oauth/callback`, download its JSON, and save it as `secrets/gmail_client_secret.json` (git-ignored).
+1. In Google Cloud Console enable the **Gmail API** for your project (APIs & Services → Library), then create an OAuth client of type **Web application** with the authorised redirect URI `http://localhost:8000/gmail/oauth/callback`, download its JSON, and save it as `secrets/gmail_client_secret.json` (git-ignored).
 2. Start Scout and open http://localhost:8000/gmail/connect to sign in.
 3. `python -m app.outreach.gmail test-draft` puts a test draft in your Drafts folder.
 
@@ -129,6 +134,10 @@ While the Google Cloud app is in *Testing* mode, Google expires the sign-in afte
 7. **Review, approve, send.** Emails start as `draft`. Edit if you like (your own edits aren't fact-checked), then `approve`, then `send` with `{"confirm": true}`. Approval is refused while the email has a placeholder, a password or ID/account number, no greeting, no recipient, or a blocked recipient. Any edit after approval returns it to draft, and sending always rebuilds the Gmail draft from the approved text, so edits made in Gmail aren't sent. Scout won't email the same address about the same job twice, never emails the do-not-contact list, and sends at most `SCOUT_MAX_SENDS_PER_DAY` (default 15) a day from your own account.
 
 **Auto-send** (off by default; the dashboard's Settings, or `PUT /settings`): emails that pass every check are approved and sent as soon as they're drafted, marked `approved_by: auto-send`. Emails with no recipient, missing SIWES details, or an attachment the posting didn't ask for still wait in your review queue, and the daily cap and do-not-contact list still apply.
+
+If auto-send can't send because the daily cap is reached or Gmail isn't connected, the email stays approved and Scout tries again every 10 minutes while it's running and auto-send is on. It re-checks each email first. Other failures, such as a network error partway through, wait for you, since the email may already have gone out.
+
+**Interrupted sends:** if Scout stops while sending, the email goes back to approved at the next start with a note to check your Gmail Sent folder. Scout never resends these by itself.
 
 **Do-not-contact list:** addresses, or whole domains written `@company.com`, that Scout must never email. Add someone when they say no, ask not to be contacted, or an email to them bounces. Drafts to them can't be approved or sent, and uploaded rows for them are skipped.
 
@@ -187,5 +196,5 @@ CVs and emails follow `app/prompts/cv_rules.md` and `app/prompts/email_rules.md`
 ## Principles
 
 - **Never invent experience.** The extracted CV text is stored as the source of truth; tailored CVs may only rephrase and reorder it.
-- **A human approves every send.** Applications and emails go to a review queue first.
+- **You control what gets sent.** By default every email waits in the review queue for your approval. Auto-send is off until you turn it on; it then sends only emails that pass every check, and leaves the rest for you.
 - **Use official job APIs**, not scraping of sites whose terms forbid it.

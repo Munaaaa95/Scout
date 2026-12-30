@@ -403,3 +403,11 @@ def test_discard_removes_gmail_draft(setup):
     assert client.post(f"/outreach/{oid}/discard").json()["status"] == "discarded"
     assert log["deleted"] == ["d1"]
     assert client.post(f"/outreach/{oid}/approve").status_code == 409
+
+
+def test_sign_in_explains_gmail_api_errors(client, monkeypatch):
+    def api_disabled(**kwargs):
+        raise RuntimeError("Gmail API error 403: Gmail API is disabled. Enable it.")
+    monkeypatch.setattr(gmail, "finish_web_auth", api_disabled)
+    res = client.get("/gmail/oauth/callback?state=s&code=c")
+    assert res.status_code == 502 and "Enable it" in res.text and "sign-in was saved" in res.text

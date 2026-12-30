@@ -217,7 +217,7 @@ def rule_warnings(cv: TailoredCV, profile: CVProfile) -> list[str]:
             problem = style_problem(bullet)
             if problem:
                 warnings.append(f"{_role_label(exp)}: '{bullet}' {problem}. Rewrite it in your profile "
-                                "(PUT /profiles/{id}/profile); Scout keeps your original wording.")
+                                "(edit your Profile); Scout keeps your original wording.")
     no_result = [b for e in cv.experience for b in e.highlights if not re.search(r"\d", b)]
     if no_result:
         examples = "; ".join(f"'{b}'" for b in no_result[:3])

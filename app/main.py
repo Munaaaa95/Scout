@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
@@ -9,6 +10,7 @@ from app.matching.router import router as matching_router
 from app.companies import service as company_lists
 from app.companies.router import router as companies_router
 from app.cover_letters.router import router as letters_router
+from app.outreach import queue
 from app.outreach.queue import router as queue_router
 from app.outreach.router import router as outreach_router
 from app.portfolio.router import router as portfolio_router
@@ -19,9 +21,15 @@ from app.tracker.router import router as tracker_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.db = connect(get_settings().db_path)
+    app.state.db_path = get_settings().db_path
+    app.state.db = connect(app.state.db_path)  # for background work; requests open their own
+    queue.recover_interrupted(app.state.db)  # before anything can start sending
     company_lists.resume_all(app.state.db)  # finish lists interrupted by a restart
+    retries = asyncio.create_task(queue.retry_forever(app.state.db))
     yield
+    retries.cancel()
+    with suppress(asyncio.CancelledError):
+        await retries
     app.state.db.close()
 
 

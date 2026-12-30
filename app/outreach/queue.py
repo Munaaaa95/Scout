@@ -4,6 +4,8 @@ Follows Scout's email rules (app/prompts/email_rules.md):
 - every email waits for your approval of that exact version, unless you turn on
   auto-send (PUT /settings), which approves and sends emails that pass every check;
   emails Scout can't settle on its own still wait for you;
+- auto-send tries again later when the daily cap is reached or Gmail isn't connected, but
+  never when an email might already have gone out: those wait for you;
 - any edit puts an approved email back to draft, and sending always rebuilds the Gmail
   draft from the approved text;
 - no passwords, ID or account numbers, and no leftover placeholders, can be approved;
@@ -13,6 +15,7 @@ Follows Scout's email rules (app/prompts/email_rules.md):
   do-not-contact list, and only a few sends a day from your own account.
 """
 
+import asyncio
 import logging
 import re
 import sqlite3
@@ -43,14 +46,19 @@ router = APIRouter(tags=["outreach"])
 log = logging.getLogger(__name__)
 
 EDITABLE = ("draft", "approved")
+RETRY_EVERY = 600  # seconds between attempts to send auto-approved emails that had to wait
+RETRY_NOTE = " Scout will try again automatically while auto-send is on."
+INTERRUPTED = ("Scout stopped while sending this email, so it may or may not have gone out. Check your Gmail Sent "
+               "folder: if it's there, discard this one; if not, send it again.")
 COLD_ATTACHMENT_WARNING = ("A CV is attached although the posting didn't ask for one by email. The email rules "
                            "advise against attachments on a cold first contact (they may be treated as spam).")
 
 
 class OutreachError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, *, retry: bool = False):
+        """retry: the email definitely wasn't sent, and trying again later could work."""
         super().__init__(message)
-        self.status, self.message = status, message
+        self.status, self.message, self.retry = status, message, retry
 
 
 def _http(exc: OutreachError) -> HTTPException:
@@ -127,14 +135,14 @@ async def draft_outreach(
     if not to:
         why = "every address in it is on your do-not-contact list" if recipients else "no email address was given"
         where = f" The posting takes applications at {target.url}." if target.kind == "job" and target.url else ""
-        report.hold_reasons.append(f"No recipient: {why}.{where} Add one (PUT /outreach/{{id}} with \"to\").")
+        report.hold_reasons.append(f"No recipient: {why}.{where} Add one before approving.")
     if requested and cv is None:
         report.warnings.append(
-            "The posting asks for a CV by email, but there's no tailored CV for this job yet. Create one with "
-            f"POST /profiles/{profile.id}/tailored-cvs, then PUT /outreach/{{id}} with \"attach_cv\": true.")
+            "The posting asks for a CV by email, but there's no tailored CV for this job yet. Tailor one, then attach "
+            "it to this email.")
     if requested and posting_wants_cover_letter(target.description) and not letter_id:
-        report.warnings.append("The posting asks for a cover letter. Write one (POST /profiles/{id}/cover-letters), "
-                               "then PUT /outreach/{id} with \"attach_cover_letter\": true.")
+        report.warnings.append("The posting asks for a cover letter. Write one, then attach it "
+                               "to this email.")
     if attached and not requested:
         report.warnings.append(COLD_ATTACHMENT_WARNING)
         report.hold_reasons.append("An unrequested attachment needs your decision.")
@@ -163,9 +171,51 @@ async def maybe_auto_send(conn: sqlite3.Connection, o: OutreachOut) -> OutreachO
         return _get(conn, o.id)
     try:
         return await send_now(conn, _get(conn, o.id))
-    except OutreachError as exc:  # e.g. daily cap, Gmail not connected: stays approved, error recorded
-        repository.update(conn, o.id, error=exc.message)
+    except OutreachError as exc:  # stays approved, error recorded
+        _record_failure(conn, o.id, exc)
         return _get(conn, o.id)
+
+
+def _record_failure(conn: sqlite3.Connection, outreach_id: str, exc: OutreachError) -> None:
+    repository.update(conn, outreach_id, error=exc.message + (RETRY_NOTE if exc.retry else ""),
+                      auto_retry=int(exc.retry))
+
+
+async def retry_waiting(conn: sqlite3.Connection) -> int:
+    """Send auto-approved emails that had to wait (daily cap, Gmail not connected). Returns how many went out."""
+    sent = 0
+    for outreach_id in repository.waiting_for_retry(conn):
+        if not settings_store.get(conn).auto_send:
+            break
+        o = repository.get(conn, outreach_id)
+        if o.status != "approved" or o.approved_by != "auto-send":
+            continue  # you edited, sent or discarded it meanwhile
+        if problems := approval_problems(conn, o):  # e.g. added to the do-not-contact list since
+            repository.update(conn, o.id, error=" ".join(problems), auto_retry=0)
+            continue
+        try:
+            await send_now(conn, o)
+            sent += 1
+        except OutreachError as exc:
+            _record_failure(conn, o.id, exc)
+            if exc.retry:
+                break  # the cap or Gmail sign-in would stop the rest too
+    return sent
+
+
+async def retry_forever(conn: sqlite3.Connection) -> None:
+    while True:
+        try:
+            await retry_waiting(conn)
+        except Exception:  # one bad round mustn't end the retries
+            log.exception("Retrying waiting emails failed")
+        await asyncio.sleep(RETRY_EVERY)
+
+
+def recover_interrupted(conn: sqlite3.Connection) -> None:
+    """On startup: nothing can still be sending, so free emails stuck there."""
+    if n := repository.recover_interrupted(conn, INTERRUPTED):
+        log.warning("%d email(s) were interrupted while sending; check them in the review queue", n)
 
 
 # ---------- approval ----------
@@ -174,7 +224,7 @@ def approval_problems(conn: sqlite3.Connection, o: OutreachOut) -> list[str]:
     """What must be fixed before an email can be approved."""
     problems = []
     if not o.to:
-        problems.append('Add a recipient (PUT /outreach/{id} with "to").')
+        problems.append("Add a recipient first.")
     elif repository.is_blocked(conn, o.to):
         problems.append(f"{o.to} is on your do-not-contact list.")
     profile = profiles.get(conn, o.profile_id)
@@ -211,7 +261,7 @@ def _attachments(conn: sqlite3.Connection, o: OutreachOut) -> list[tuple[str, by
 
 def _gmail_error(exc: Exception) -> OutreachError:
     if isinstance(exc, gmail.GmailNotConnected):
-        return OutreachError(409, str(exc))
+        return OutreachError(409, str(exc), retry=True)
     return OutreachError(502, str(exc))
 
 
@@ -227,9 +277,10 @@ async def send_now(conn: sqlite3.Connection, o: OutreachOut) -> OutreachOut:
         raise OutreachError(409, f"You've already emailed {o.to} about this.")
     cap = get_settings().max_sends_per_day
     if repository.sent_in_last_day(conn) >= cap:
-        raise OutreachError(429, f"Scout sends at most {cap} emails a day (SCOUT_MAX_SENDS_PER_DAY). Try tomorrow.")
+        raise OutreachError(429, f"Scout sends at most {cap} emails a day (SCOUT_MAX_SENDS_PER_DAY). Try tomorrow.",
+                            retry=True)
     attachments = _attachments(conn, o)
-    if not repository.transition(conn, o.id, "approved", "sending"):
+    if not repository.transition(conn, o.id, "approved", "sending", auto_retry=0):
         raise OutreachError(409, "This email is already being sent or was changed.")
 
     try:
@@ -390,7 +441,7 @@ async def to_gmail_draft(outreach_id: str, conn: sqlite3.Connection = Depends(ge
     if o.status not in EDITABLE:
         raise HTTPException(409, f"This email is {o.status}.")
     if not o.to:
-        raise HTTPException(400, "Add a recipient first (PUT /outreach/{id} with \"to\").")
+        raise HTTPException(400, "Add a recipient first.")
     try:
         attachments = _attachments(conn, o)
         await run_in_threadpool(_forget_gmail_draft, o.gmail_draft_id)

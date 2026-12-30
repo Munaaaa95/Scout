@@ -43,4 +43,8 @@ async def callback(state: str = "", code: str = "", error: str = ""):
         address = await run_in_threadpool(gmail.finish_web_auth, state=state, code=code)
     except gmail.GmailAuthError as exc:
         return _page("Gmail not connected", str(exc), 400)
+    except Exception as exc:  # signed in and saved, but Gmail refused or couldn't be reached (e.g. API not enabled)
+        return _page("Signed in, but Gmail isn't working yet",
+                     f"Your sign-in was saved, but checking Gmail failed: {exc} Once that's fixed, "
+                     "check /gmail/status; you shouldn't need to sign in again.", 502)
     return _page("Gmail connected", f"Scout can now create drafts in {address}. You can close this tab.")

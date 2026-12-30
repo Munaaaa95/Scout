@@ -20,7 +20,10 @@ from app.tracker import service
 from app.tracker.service import Outcome, Tracker
 
 router = APIRouter(tags=["tracker"])
-DASHBOARD = Path(__file__).resolve().parent.parent / "static" / "dashboard.html"
+DASHBOARD = Path(__file__).resolve().parent.parent / "static" / "dashboard.html"  # used until the React app is built
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+# Set here because Windows can report the wrong type for .js, which browsers then refuse to run.
+ASSET_TYPES = {".js": "text/javascript", ".css": "text/css"}
 
 
 @router.get("/", include_in_schema=False)
@@ -30,7 +33,18 @@ def home():
 
 @router.get("/dashboard", include_in_schema=False)
 def dashboard():
-    return FileResponse(DASHBOARD, media_type="text/html")
+    built = FRONTEND / "index.html"
+    return FileResponse(built if built.is_file() else DASHBOARD, media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})  # so a new build shows up straight away
+
+
+@router.get("/assets/{name}", include_in_schema=False)
+def asset(name: str):
+    folder = (FRONTEND / "assets").resolve()
+    path = (folder / name).resolve()
+    if path.parent != folder or not path.is_file():
+        raise HTTPException(404, "Not found.")
+    return FileResponse(path, media_type=ASSET_TYPES.get(path.suffix))
 
 
 @router.get("/profiles/{profile_id}/tracker", response_model=Tracker,

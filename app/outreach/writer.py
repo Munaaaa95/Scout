@@ -394,8 +394,8 @@ async def write_email(
         paragraphs.append(text)
         if missing:
             report.hold_reasons.append(
-                f"SIWES details missing: {', '.join(missing)}. The rules ask for them; set them with "
-                "PUT /profiles/{id}/preferences (\"siwes\"), then draft again, or edit the email.")
+                f"SIWES details missing: {', '.join(missing)}. The rules ask for them; "
+                "add them in Settings, then draft again, or edit the email.")
     paragraphs += [c for p in proof for c in chunks(p)]
     paragraphs.append(" ".join([ask, attachment_line(attached, letter_attached), THANKS_LINE]))
 

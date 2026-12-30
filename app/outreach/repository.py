@@ -82,9 +82,27 @@ def transition(conn: sqlite3.Connection, outreach_id: str, from_status: str, to_
     return cur.rowcount == 1
 
 
+def recover_interrupted(conn: sqlite3.Connection, message: str) -> int:
+    """Emails left in 'sending' when Scout stopped go back to approved, for a person to check. Returns how many."""
+    with conn:
+        return conn.execute(
+            "UPDATE outreach SET status = 'approved', auto_retry = 0, error = ?, updated_at = ?"
+            " WHERE status = 'sending'", (message, now())).rowcount
+
+
+def waiting_for_retry(conn: sqlite3.Connection) -> list[str]:
+    """Ids of auto-approved emails that couldn't be sent yet, oldest first."""
+    return [r["id"] for r in conn.execute(
+        "SELECT id FROM outreach WHERE status = 'approved' AND approved_by = 'auto-send' AND auto_retry = 1"
+        " ORDER BY approved_at")]
+
+
 def sent_in_last_day(conn: sqlite3.Connection) -> int:
+    """Emails sent in the last 24 hours, counting any being sent right now."""
     since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-    return conn.execute("SELECT COUNT(*) FROM outreach WHERE status = 'sent' AND sent_at >= ?", (since,)).fetchone()[0]
+    return conn.execute(
+        "SELECT COUNT(*) FROM outreach WHERE (status = 'sent' AND sent_at >= ?) OR status = 'sending'", (since,)
+    ).fetchone()[0]
 
 
 def already_sent(conn: sqlite3.Connection, o: OutreachOut) -> bool:

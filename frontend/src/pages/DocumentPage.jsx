@@ -1,0 +1,75 @@
+import { useEffect, useState } from "react";
+import { api, when } from "../api.js";
+import { useScout } from "../context.js";
+import { Downloads, Loading, Note, Page, Removed, TaskButton } from "../ui.jsx";
+
+export default function DocumentPage({ kind, id }) {
+  const [doc, setDoc] = useState(null);
+  const [error, setError] = useState(null);
+  const path = kind === "cv" ? `/tailored-cvs/${id}` : `/cover-letters/${id}`;
+  useEffect(() => {
+    let live = true;
+    api(path).then((d) => live && setDoc(d), (e) => live && setError(e.message));
+    return () => { live = false; };
+  }, [path]);
+  if (error) return <Page title="Document"><Note strong>{error}</Note><a href="#/applications">Back to applications</a></Page>;
+  if (!doc) return <Loading />;
+  return (
+    <Page title={kind === "cv" ? "Tailored CV" : "Cover letter"}
+      intro={[doc.job_title || doc.title, doc.company, when(doc.created_at)].filter(Boolean).join(" · ")}
+      actions={<Downloads kind={kind} id={id} />}>
+      {doc.report.warnings.length > 0 && <Note strong><strong>Worth checking</strong><ul>{doc.report.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></Note>}
+      {kind === "cv" ? <Cv doc={doc} /> : <Letter key={doc.id} doc={doc} path={path} onSaved={setDoc} />}
+      <p><a href="#/applications">Back to applications</a></p>
+    </Page>
+  );
+}
+
+function Cv({ doc: { cv, report } }) {
+  return (
+    <>
+      <article className="panel paper">
+        <h2>{cv.full_name}</h2>
+        {cv.headline && <p>{cv.headline}</p>}
+        {cv.summary && <p>{cv.summary}</p>}
+        {cv.skills.length > 0 && <><h3>Skills</h3><p>{cv.skills.join(", ")}</p></>}
+        {cv.experience.length > 0 && <h3>Experience</h3>}
+        {cv.experience.map((x, i) => (
+          <div key={i}><p><strong>{x.title}</strong>, {x.company} <span className="muted">{[x.start_date, x.is_current ? "Present" : x.end_date].filter(Boolean).join(" to ")}</span></p>
+            <ul>{x.highlights.map((h, n) => <li key={n}>{h}</li>)}</ul></div>
+        ))}
+        {cv.projects.length > 0 && <><h3>Projects</h3><ul>{cv.projects.map((p, i) => <li key={i}><strong>{p.name}</strong> {p.description}</li>)}</ul></>}
+      </article>
+      <p className="muted">This shows the main sections. Download it to see the full layout.</p>
+      {report.corrections.length > 0 && (
+        <details open><summary>{report.corrections.length} fact-check corrections</summary>
+          <ul>{report.corrections.map((c, i) => <li key={i}><strong>{c.section}</strong>: <q>{c.rejected}</q> {c.reason} <span className="muted">{c.action}</span></li>)}</ul></details>
+      )}
+      {report.dropped_skills.length > 0 && <p className="muted">Skills left out because they aren't on your CV: {report.dropped_skills.join(", ")}</p>}
+    </>
+  );
+}
+
+function Letter({ doc, path, onSaved }) {
+  const { run } = useScout();
+  const [greeting, setGreeting] = useState(doc.letter.greeting);
+  const [text, setText] = useState(doc.letter.paragraphs.join("\n\n"));
+  const edited = greeting !== doc.letter.greeting || text !== doc.letter.paragraphs.join("\n\n");
+  const save = () => run("save-letter", async () => {
+    const paragraphs = text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+    const saved = await api(path, { method: "PUT", json: { greeting, paragraphs } });
+    setGreeting(saved.letter.greeting); setText(saved.letter.paragraphs.join("\n\n"));
+    onSaved(saved);
+  }, "Letter saved.");
+  return (
+    <>
+      <section className="panel">
+        <label className="field"><span className="label">Greeting</span><input value={greeting} onChange={(e) => setGreeting(e.target.value)} /></label>
+        <label className="field"><span className="label">Letter</span><textarea rows={18} value={text} onChange={(e) => setText(e.target.value)} /><span className="hint">Leave a blank line between paragraphs. Your own edits aren't fact-checked.</span></label>
+        <TaskButton task="save-letter" className="primary" busyLabel="Saving…" disabled={!edited || !text.trim()} onClick={save}>Save letter</TaskButton>
+        {edited && <span className="muted"> Save before downloading to include your changes.</span>}
+      </section>
+      <Removed items={doc.report.removed} />
+    </>
+  );
+}

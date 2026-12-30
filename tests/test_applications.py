@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import docx
 import pymupdf
@@ -16,11 +17,12 @@ from app.cover_letters import writer as letter_writer
 from app.cover_letters.models import CoverLetterDraft
 from app.jobs import repository as jobs_repo
 from app.jobs.models import Job
-from app.outreach import gmail, research, writer
+from app.outreach import gmail, queue, research, writer
 from app.outreach.models import CompanyResearch, EmailDraft, EmailParagraphDraft, ResearchDraft
 from app.outreach.target import Target
 from app.profile.models import CVProfile, Education, Experience, SiwesDetails
 from app.tailoring.models import ClaimVerdict, VerificationResult
+from app.tracker import router as tracker_router
 
 PROFILE = CVProfile(
     full_name="Ada Obi", email="ada@example.com", phone="+234 800 000 0000",
@@ -74,6 +76,7 @@ def test_old_outreach_table_is_migrated(tmp_path):
     conn = db_mod.connect(path)
     row = conn.execute("SELECT * FROM outreach").fetchone()
     assert row["id"] == "o1" and row["job_id"] == 7 and row["purpose"] == "job" and row["company_id"] is None
+    assert row["auto_retry"] == 0
     conn.execute("INSERT INTO outreach (id, profile_id, company_id, subject, body, research, report, status,"
                  " created_at, updated_at) VALUES ('o2', 'p1', 1, 's', 'b', '{}', '{}', 'draft', 't', 't')")  # job optional now
 
@@ -248,6 +251,92 @@ def test_auto_send_sends_only_emails_that_pass(app_client, monkeypatch):
     assert client.get("/status").json()["auto_send"] is True
 
 
+def waiting_email(client, pid, monkeypatch, to="hr@acme.com"):
+    """An auto-approved email held back by the daily cap."""
+    client.put("/settings", json={"auto_send": True})
+    conn = client.app.state.db
+    jobs_repo.upsert_many(conn, [Job(source="myjobmag", external_id=to, title="Python Developer", url="https://x/1",
+                                     company="Acme", description="Python.")])
+    job_id = conn.execute("SELECT id FROM jobs WHERE external_id = ?", (to,)).fetchone()["id"]
+    monkeypatch.setenv("SCOUT_MAX_SENDS_PER_DAY", "0")
+    o = client.post(f"/profiles/{pid}/outreach", json={"job_id": job_id, "to": to}).json()
+    assert o["status"] == "approved" and "try again automatically" in o["error"]
+    return o["id"]
+
+
+def retry(client):
+    return client.portal.call(queue.retry_waiting, client.app.state.db)
+
+
+def test_auto_send_retries_after_cap_and_gmail_sign_in(app_client, monkeypatch):
+    client, pid, log = app_client
+    first, second = (waiting_email(client, pid, monkeypatch, to) for to in ("hr@acme.com", "hr@beta.com"))
+    assert retry(client) == 0 and log["sent"] == []  # cap still reached
+
+    monkeypatch.setenv("SCOUT_MAX_SENDS_PER_DAY", "1")
+    create_draft = gmail.create_draft
+
+    def not_connected(**kwargs):
+        raise gmail.GmailNotConnected("Gmail isn't connected yet.")
+    monkeypatch.setattr(gmail, "create_draft", not_connected)
+    assert retry(client) == 0
+    assert "connected" in client.get(f"/outreach/{first}").json()["error"]
+
+    monkeypatch.setattr(gmail, "create_draft", create_draft)
+    client.put("/settings", json={"auto_send": False})
+    assert retry(client) == 0  # off: nothing goes out
+    client.put("/settings", json={"auto_send": True})
+    assert retry(client) == 1  # oldest first, up to the cap
+    assert client.get(f"/outreach/{first}").json()["status"] == "sent"
+    assert client.get(f"/outreach/{second}").json()["status"] == "approved"
+    monkeypatch.setenv("SCOUT_MAX_SENDS_PER_DAY", "15")
+    assert retry(client) == 1 and retry(client) == 0
+    assert len(log["sent"]) == 2
+
+
+def test_auto_send_never_retries_uncertain_blocked_or_edited_emails(app_client, monkeypatch):
+    client, pid, log = app_client
+    uncertain, blocked, edited = (waiting_email(client, pid, monkeypatch, to)
+                                  for to in ("hr@acme.com", "hr@beta.com", "hr@gamma.com"))
+    monkeypatch.setenv("SCOUT_MAX_SENDS_PER_DAY", "15")
+    client.post("/do-not-contact", json={"address": "hr@beta.com"})
+    client.put(f"/outreach/{edited}", json={"subject": "Mine"})
+    client.post(f"/outreach/{edited}/approve")  # your approval now, so sending is up to you
+
+    attempts = []
+
+    def timeout(draft_id):  # Gmail may have sent it before the connection dropped
+        attempts.append(draft_id)
+        raise RuntimeError("timed out")
+    monkeypatch.setattr(gmail, "send_draft_checked", timeout)
+    assert retry(client) == 0 and retry(client) == 0
+    assert len(attempts) == 1
+    assert client.get(f"/outreach/{uncertain}").json()["error"] == "timed out"
+    assert "do-not-contact" in client.get(f"/outreach/{blocked}").json()["error"]
+    assert client.get(f"/outreach/{edited}").json()["approved_by"] == "you"
+
+
+def test_interrupted_send_is_freed_on_restart_but_not_resent(app_client, monkeypatch):
+    client, pid, log = app_client
+    oid = waiting_email(client, pid, monkeypatch)
+    monkeypatch.setenv("SCOUT_MAX_SENDS_PER_DAY", "15")
+    conn = client.app.state.db
+    with conn:
+        conn.execute("UPDATE outreach SET status = 'sending', gmail_draft_id = 'd9'")
+    assert client.post(f"/outreach/{oid}/discard").status_code == 409  # stuck
+
+    from fastapi.testclient import TestClient
+    with TestClient(client.app) as restarted:  # startup runs recovery, then the retry loop
+        o = restarted.get(f"/outreach/{oid}").json()
+        assert o["status"] == "approved" and "Sent folder" in o["error"]
+        assert restarted.portal.call(queue.retry_waiting, restarted.app.state.db) == 0 and log["sent"] == []
+        # It had in fact gone out: Gmail no longer has the draft, so a manual send is refused.
+        monkeypatch.setattr(gmail, "delete_draft", lambda d: False)
+        res = restarted.post(f"/outreach/{oid}/send", json={"confirm": True})
+        assert res.status_code == 409 and log["sent"] == []
+        assert restarted.post(f"/outreach/{oid}/discard").status_code == 200
+
+
 def test_cover_letter_rules_and_downloads(app_client):
     client, pid, _ = app_client
     conn = client.app.state.db
@@ -297,8 +386,9 @@ def test_letter_writer_names_role_and_company(monkeypatch):
                                             "Python Developer role at Acme.")
 
 
-def test_tracker_outcomes_status_and_dashboard(app_client):
+def test_tracker_outcomes_status_and_dashboard(app_client, monkeypatch, tmp_path):
     client, pid, _ = app_client
+    monkeypatch.setattr(tracker_router, "FRONTEND", tmp_path / "dist")
     conn = client.app.state.db
     jobs_repo.upsert_many(conn, [Job(source="myjobmag", external_id="9", title="Analyst", url="https://x/9",
                                      company="Zeta", description="Excel")])
@@ -319,3 +409,33 @@ def test_tracker_outcomes_status_and_dashboard(app_client):
     page = client.get("/dashboard")
     assert page.status_code == 200 and "Review queue" in page.text and "Do-not-contact" in page.text
     assert client.get("/", follow_redirects=False).headers["location"] == "/dashboard"
+
+    # Once the React app is built, it's served instead.
+    (tmp_path / "dist" / "assets").mkdir(parents=True)
+    (tmp_path / "dist" / "index.html").write_text("<div id=root></div>")
+    (tmp_path / "dist" / "assets" / "app.js").write_text("1")
+    (tmp_path / "secret.txt").write_text("no")
+    assert client.get("/dashboard").text == "<div id=root></div>"
+    assert client.get("/assets/app.js").headers["content-type"].startswith("text/javascript")
+    for bad in ("missing.js", "..%5Cindex.html", "..%5C..%5Csecret.txt", "..%2Findex.html"):
+        assert client.get(f"/assets/{bad}").status_code == 404, bad
+
+
+def test_simultaneous_requests_dont_mix_up_results(app_client):
+    client, pid, _ = app_client
+    paths = [f"/profiles/{pid}", f"/profiles/{pid}/tracker", f"/profiles/{pid}/outreach", "/profiles"]
+    with ThreadPoolExecutor(8) as pool:
+        codes = list(pool.map(lambda i: client.get(paths[i % 4]).status_code, range(300)))
+    assert set(codes) == {200}
+
+
+def test_failed_companies_can_be_retried(app_client):
+    client, pid, _ = app_client
+    lid = client.post(f"/profiles/{pid}/company-lists?purpose=job", content=CSV, headers={"Content-Type": "text/csv"}).json()["id"]
+    wait_for_list(client, lid)
+    conn = client.app.state.db
+    with conn:
+        conn.execute("UPDATE companies SET status = 'failed' WHERE name = 'Acme'")
+    assert client.post(f"/company-lists/{lid}/retry").status_code == 200
+    wait_for_list(client, lid)
+    assert "failed" not in client.get(f"/company-lists/{lid}").json()["counts"]

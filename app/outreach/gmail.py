@@ -1,7 +1,8 @@
 """Gmail access for Scout.
 
 Scope: gmail.compose only, which lets Scout create drafts and send them, but
-not read your mailbox. Scout creates drafts; nothing is sent until you approve.
+not read your mailbox. Nothing is sent until you approve it,
+unless you turn on auto-send.
 
 Uses a Google OAuth client of type "Web application". One-time setup:
     1. Start Scout:  uvicorn app.main:app

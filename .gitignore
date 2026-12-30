@@ -10,6 +10,10 @@ venv/
 secrets/
 client_secret*.json
 
+# Frontend
+node_modules/
+frontend/dist/
+
 # Local data (uploaded CVs, SQLite database)
 data/
 

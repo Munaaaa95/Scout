@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS outreach (
     report          TEXT NOT NULL,     -- JSON EmailReport
     status          TEXT NOT NULL,     -- draft / approved / sending / sent / discarded
     approved_by     TEXT,              -- 'you' or 'auto-send'
+    auto_retry      INTEGER NOT NULL DEFAULT 0, -- 1: auto-send couldn't send it yet and will try again
     gmail_draft_id  TEXT,
     gmail_message_id TEXT,
     error           TEXT,              -- last send error, if any
@@ -146,10 +147,16 @@ CREATE TABLE IF NOT EXISTS do_not_contact (
 """
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+def open_connection(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, check_same_thread=False, timeout=15)
     conn.row_factory = sqlite3.Row
+    return conn
+
+
+def connect(db_path: Path) -> sqlite3.Connection:
+    """Open the database at startup, creating or upgrading its tables."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = open_connection(db_path)
     conn.executescript(SCHEMA)
     _migrate(conn)
     return conn
@@ -178,3 +185,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "approved_by" not in cols:
         with conn:
             conn.execute("ALTER TABLE outreach ADD COLUMN approved_by TEXT")
+    if "auto_retry" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE outreach ADD COLUMN auto_retry INTEGER NOT NULL DEFAULT 0")

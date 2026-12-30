@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.companies import parse, repository, service
 from app.companies.repository import CompanyListOut
 from app.config import get_settings
-from app.deps import get_conn
+from app.deps import get_background_conn, get_conn
 from app.outreach import repository as outreach_repo
 from app.outreach.target import Purpose
 from app.profile import repository as profiles
@@ -31,6 +31,7 @@ async def upload(
     role: str | None = Query(None, max_length=100, description="Role or area to ask about, e.g. 'Software engineering'."),
     filename: str | None = Query(None, max_length=200),
     conn: sqlite3.Connection = Depends(get_conn),
+    background: sqlite3.Connection = Depends(get_background_conn),
 ) -> CompanyListOut:
     if not profiles.get(conn, profile_id):
         raise HTTPException(404, "Profile not found.")
@@ -45,7 +46,7 @@ async def upload(
         raise HTTPException(400, str(exc)) from exc
     list_id = repository.create_list(conn, profile_id, filename, purpose, role, rows,
                                      blocked=lambda e: outreach_repo.is_blocked(conn, e))
-    service.start(conn, list_id)
+    service.start(background, list_id)
     return repository.get_list(conn, list_id)
 
 
@@ -63,10 +64,13 @@ def get_list(list_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> Comp
 
 
 @router.post("/company-lists/{list_id}/retry", response_model=CompanyListOut, summary="Try failed companies again")
-def retry(list_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> CompanyListOut:
+async def retry(
+    list_id: str, conn: sqlite3.Connection = Depends(get_conn),
+    background: sqlite3.Connection = Depends(get_background_conn),
+) -> CompanyListOut:
     if not repository.get_list(conn, list_id, with_rows=False):
         raise HTTPException(404, "List not found.")
     repository.requeue(conn, list_id, ("failed",))
-    service.start(conn, list_id)
+    service.start(background, list_id)
     return repository.get_list(conn, list_id)
 
