@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     raw_text    TEXT NOT NULL,          -- CV text as extracted; the source of truth for tailoring
     data        TEXT NOT NULL,          -- structured profile JSON (CVProfile)
     preferences TEXT NOT NULL,          -- job preferences JSON (Preferences)
+    confirmed_at TEXT,                  -- when you confirmed the details; cleared when they change
     portfolio   TEXT NOT NULL DEFAULT '[]'  -- JSON list of PortfolioItem from GitHub / websites
 );
 
@@ -84,7 +85,8 @@ CREATE TABLE IF NOT EXISTS outreach (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
     approved_at     TEXT,
-    sent_at         TEXT
+    sent_at         TEXT,
+    follow_up_of    TEXT               -- the first email, if this follows one up
 );
 CREATE INDEX IF NOT EXISTS outreach_profile ON outreach (profile_id, created_at);
 
@@ -139,6 +141,47 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL                -- JSON
 );
 
+CREATE TABLE IF NOT EXISTS outreach_versions (
+    outreach_id TEXT NOT NULL,         -- earlier wording of an email, kept when it's edited
+    subject     TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    replaced_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS replies (
+    outreach_id TEXT NOT NULL,
+    text        TEXT NOT NULL,         -- pasted in by you
+    label       TEXT NOT NULL,
+    summary     TEXT NOT NULL,
+    answer      TEXT,
+    received_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_decisions (
+    profile_id TEXT NOT NULL,
+    job_id     INTEGER NOT NULL,
+    decision   TEXT NOT NULL,          -- saved / hidden
+    PRIMARY KEY (profile_id, job_id)
+);
+
+CREATE TABLE IF NOT EXISTS discovery_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id  TEXT NOT NULL,
+    status      TEXT NOT NULL,         -- running / done / failed
+    step        TEXT NOT NULL,
+    result      TEXT NOT NULL,         -- JSON RunResult
+    started_at  TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         TEXT NOT NULL,
+    profile_id TEXT,
+    action     TEXT NOT NULL,
+    detail     TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS do_not_contact (
     address    TEXT PRIMARY KEY,       -- lower-case email address, or '@domain' for a whole domain
     reason     TEXT,
@@ -168,6 +211,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "portfolio" not in cols:
         with conn:
             conn.execute("ALTER TABLE profiles ADD COLUMN portfolio TEXT NOT NULL DEFAULT '[]'")
+    if "confirmed_at" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE profiles ADD COLUMN confirmed_at TEXT")
 
     # outreach.job_id became optional (emails to uploaded companies), with company_id, purpose and
     # cover_letter_id added. SQLite can't drop NOT NULL, so rebuild the table.
@@ -188,3 +234,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "auto_retry" not in cols:
         with conn:
             conn.execute("ALTER TABLE outreach ADD COLUMN auto_retry INTEGER NOT NULL DEFAULT 0")
+    if "follow_up_of" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE outreach ADD COLUMN follow_up_of TEXT")

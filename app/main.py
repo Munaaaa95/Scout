@@ -10,6 +10,8 @@ from app.matching.router import router as matching_router
 from app.companies import service as company_lists
 from app.companies.router import router as companies_router
 from app.cover_letters.router import router as letters_router
+from app.discovery import service as discovery
+from app.discovery.router import router as discovery_router
 from app.outreach import queue
 from app.outreach.queue import router as queue_router
 from app.outreach.router import router as outreach_router
@@ -24,9 +26,11 @@ async def lifespan(app: FastAPI):
     app.state.db_path = get_settings().db_path
     app.state.db = connect(app.state.db_path)  # for background work; requests open their own
     queue.recover_interrupted(app.state.db)  # before anything can start sending
+    discovery.recover(app.state.db)
     company_lists.resume_all(app.state.db)  # finish lists interrupted by a restart
     retries = asyncio.create_task(queue.retry_forever(app.state.db))
     yield
+    await discovery.stop_all()
     retries.cancel()
     with suppress(asyncio.CancelledError):
         await retries
@@ -37,6 +41,7 @@ app = FastAPI(title="Scout", version="0.1.0", lifespan=lifespan)
 app.include_router(profile_router)
 app.include_router(portfolio_router)
 app.include_router(jobs_router)
+app.include_router(discovery_router)
 app.include_router(matching_router)
 app.include_router(tailoring_router)
 app.include_router(letters_router)

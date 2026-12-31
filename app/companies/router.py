@@ -5,10 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.companies import parse, repository, service
 from app.companies.repository import CompanyListOut
 from app.config import get_settings
-from app.deps import get_background_conn, get_conn
+from app.deps import confirmed_profile, get_background_conn, get_conn
 from app.outreach import repository as outreach_repo
 from app.outreach.target import Purpose
-from app.profile import repository as profiles
 
 router = APIRouter(tags=["company lists"])
 
@@ -33,8 +32,7 @@ async def upload(
     conn: sqlite3.Connection = Depends(get_conn),
     background: sqlite3.Connection = Depends(get_background_conn),
 ) -> CompanyListOut:
-    if not profiles.get(conn, profile_id):
-        raise HTTPException(404, "Profile not found.")
+    confirmed_profile(conn, profile_id)
     data = await request.body()
     if not data:
         raise HTTPException(400, "Send the CSV or Excel file as the request body.")

@@ -1,9 +1,11 @@
 import sqlite3
 from collections.abc import Iterator
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from app.db import open_connection
+from app.profile import repository as profiles
+from app.profile.models import ProfileOut
 
 
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
@@ -19,3 +21,13 @@ def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
 def get_background_conn(request: Request) -> sqlite3.Connection:
     """The app's own connection, for work that outlives the request. Use it only on the event loop."""
     return request.app.state.db
+
+
+def confirmed_profile(conn: sqlite3.Connection, profile_id: str) -> ProfileOut:
+    """The profile, once you've confirmed its details. Nothing is searched or written from an unchecked CV."""
+    profile = profiles.get(conn, profile_id)
+    if not profile:
+        raise HTTPException(404, "Profile not found.")
+    if not profile.confirmed_at:
+        raise HTTPException(409, "Check the details Scout read from your CV and confirm them on the Profile page first.")
+    return profile

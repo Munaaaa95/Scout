@@ -124,16 +124,47 @@ progress::-moz-progress-bar { background: var(--black); }
 .figures div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
 .figures dt { font-size: .85rem; color: var(--g600); }
 .figures dd { font-size: 2.1rem; font-weight: 650; line-height: 1.15; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.steps { list-style: none; padding: 0; border: 1px solid var(--g200); border-radius: 10px; }
-.steps li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 18px 20px; }
-.steps li + li { border-top: 1px solid var(--g200); }
-.steps li:has(.drop) { grid-template-columns: 32px minmax(0, 1fr); }
-.steps .drop { grid-column: 2; }
+.drop { grid-column: 2; }
 .mark { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--g300); border-radius: 50%; font-weight: 650; color: var(--g600); }
 .next .mark { border: 2px solid var(--black); color: var(--black); }
 .done .mark { background: var(--black); border-color: var(--black); color: var(--white); }
 .drop { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; border: 1px dashed var(--g400); border-radius: 8px; padding: 18px; }
 .drop.over { border: 1px solid var(--black); background: var(--g100); }
+
+.hero { background: var(--black); color: var(--white); border-radius: 14px; padding: clamp(22px, 4vw, 36px); display: flex; flex-direction: column; gap: 18px; }
+.hero h2 { font-size: clamp(1.35rem, 3vw, 1.75rem); line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
+.hero > p { color: #cfcfcf; max-width: 64ch; margin-top: -8px; }
+.hero form { gap: 16px; }
+.hero input:not([type=checkbox]) { background: #1c1c1c; border-color: #6b6b6b; color: var(--white); padding: 11px 13px; }
+.hero ::placeholder { color: #9a9a9a; }
+.hero :focus-visible, .chips input:focus-visible + span { outline-color: var(--white); }
+.hero .soft { color: #bdbdbd; }
+.hero ul { padding-left: 18px; }
+button.invert { background: var(--white); border-color: var(--white); padding: 11px 20px; color: var(--black); }
+button.invert:hover:not(:disabled) { background: var(--g200); }
+.hero button:disabled { background: #2b2b2b; border-color: #444; color: #b0b0b0; }
+.last-search { border-top: 1px solid #333; padding-top: 14px; font-size: .92rem; }
+.progress { display: flex; gap: 12px; align-items: flex-start; }
+.progress .spinner { flex: none; margin-top: 5px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.chips span { display: block; border: 1px solid #6b6b6b; border-radius: 20px; padding: 6px 15px; cursor: pointer; }
+.chips input:checked + span { background: var(--white); color: var(--black); border-color: var(--white); font-weight: 600; }
+.chips input:focus-visible + span { outline: 2px solid var(--white); outline-offset: 2px; }
+.how { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 24px; margin-top: 10px; }
+.how li { border-top: 2px solid var(--black); padding-top: 12px; display: grid; gap: 4px; align-content: start; }
+.how span { color: var(--g600); }
+.add-job { display: block; padding: 14px 22px; }
+.start { align-self: flex-start; }
+.gap-top { margin-top: 12px; }
+.button { border: 1px solid var(--g300); border-radius: 6px; padding: 7px 14px; font-weight: 550; text-decoration: none; }
+.button:hover { border-color: var(--black); }
+.options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: .87rem; }
+.options button { font-weight: 400; padding: 3px 10px; white-space: normal; text-align: left; }
+.answer { white-space: pre-wrap; margin: 10px 0; }
+
+nav a { white-space: nowrap; }
+.section-head > .row { margin-left: auto; }
 
 /* emails */
 .mail { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 28px; align-items: start; }
@@ -168,9 +199,5 @@ button .spinner { margin-right: 0; }
   .mail { grid-template-columns: minmax(0, 1fr); }
   .mail.has-open .mail-list, .mail:not(.has-open) > .empty { display: none; }
   .back { display: inline; }
-}
-@media (max-width: 520px) {
-  .steps li { grid-template-columns: 32px minmax(0, 1fr); }
-  .steps li > button { grid-column: 2; justify-self: start; }
 }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .switch span { transition: none; } }

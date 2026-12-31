@@ -1,22 +1,24 @@
 import { useEffect, useState } from "react";
 import { api, day, plural } from "../api.js";
 import { useScout } from "../context.js";
+import AddJob from "../AddJob.jsx";
+import SearchPanel from "../SearchPanel.jsx";
 import TargetActions from "../TargetActions.jsx";
-import { Badge, Empty, External, Loading, Note, Page, TaskButton } from "../ui.jsx";
+import { Badge, Empty, External, Loading, Note, Page, StudentBadge, TaskButton } from "../ui.jsx";
 
 const PAGE = 50;
 const VERDICT = { strong: ["dark", "Strong"], possible: ["light", "Possible"], weak: ["outline", "Weak"] };
 
 export default function Jobs() {
-  const { refreshJobs, findMatches, results, status } = useScout();
+  const { refreshJobs, findMatches, results, status, profile, discovery } = useScout();
+  const searching = discovery?.status === "running";
   const [view, setView] = useState("matches");
   const failed = results.refresh?.sources.filter((s) => s.error) || [];
   const m = results.match;
   return (
-    <Page title="Jobs" intro={`${status.jobs.stored} jobs stored.`} actions={<>
-      <TaskButton task="refresh-jobs" busyLabel="Getting jobs…" onClick={refreshJobs}>Get new jobs</TaskButton>
-      <TaskButton task="find-matches" busyLabel="Matching…" className="primary" disabled={!status.jobs.stored} onClick={findMatches}>Find matches</TaskButton>
-    </>}>
+    <Page title="Find jobs">
+      <SearchPanel key={profile.id + profile.updated_at} />
+      <AddJob />
       {failed.length > 0 && <Note strong>Some sources couldn't be read: {failed.map((s) => `${s.source} (${s.error})`).join(", ")}</Note>}
       {m && (
         <Note strong={m.failed > 0}>
@@ -27,7 +29,11 @@ export default function Jobs() {
       )}
       <div className="tabs" role="group" aria-label="Which jobs">
         <button type="button" aria-pressed={view === "matches"} onClick={() => setView("matches")}>Your matches</button>
-        <button type="button" aria-pressed={view === "all"} onClick={() => setView("all")}>All jobs</button>
+        <button type="button" aria-pressed={view === "all"} onClick={() => setView("all")}>All jobs <span className="n">{status.jobs.stored}</span></button>
+      </div>
+      <div className="row">
+        <TaskButton task="refresh-jobs" busyLabel="Getting jobs…" disabled={searching} onClick={refreshJobs}>Only check job boards</TaskButton>
+        <TaskButton task="find-matches" busyLabel="Matching…" disabled={!status.jobs.stored || !profile.confirmed_at || searching} onClick={findMatches}>Score stored jobs again</TaskButton>
       </div>
       {view === "matches" ? <Matches /> : <AllJobs />}
     </Page>
@@ -48,7 +54,7 @@ function Matches() {
   return (
     <>
       <label className="check"><input type="checkbox" checked={min === 0} onChange={(e) => setMin(e.target.checked ? 0 : 55)} /> Include weak matches</label>
-      {!matches.length && <Empty title="No matches here yet">Get new jobs, then choose Find matches.</Empty>}
+      {!matches.length && <Empty title="No matches here yet">Search the job market above, and jobs that fit you will appear here.</Empty>}
       <ul className="cards">
         {matches.map((match) => (
           <JobCard key={match.job.id} job={match.job} score={match}>
@@ -98,7 +104,7 @@ function AllJobs() {
         <input type="search" aria-label="Location" placeholder="Location" value={location} onChange={(e) => setLocation(e.target.value)} />
         <label className="check"><input type="checkbox" checked={remote} onChange={(e) => setRemote(e.target.checked)} /> Remote only</label>
       </div>
-      {!jobs ? <Loading /> : !jobs.length ? <Empty title="No jobs found">{status.jobs.stored ? "Try a broader search." : "Choose Get new jobs to fetch some."}</Empty> : (
+      {!jobs ? <Loading /> : !jobs.length ? <Empty title="No jobs found">{status.jobs.stored ? "Try a broader search." : "Search the job market above to fetch some."}</Empty> : (
         <ul className="cards">{jobs.map((job) => <JobCard key={job.id} job={job} />)}</ul>
       )}
       {more && <TaskButton task="more-jobs" busyLabel="Loading…" onClick={loadMore}>Show more</TaskButton>}
@@ -107,9 +113,14 @@ function AllJobs() {
 }
 
 function JobCard({ job, score, children }) {
-  const { tracker } = useScout();
+  const { tracker, profileId, run, refresh } = useScout();
   const target = `job-${job.id}`;
-  const facts = [job.location, job.remote && "Remote", job.employment_type, job.salary, job.posted_at && `Posted ${day(job.posted_at)}`].filter(Boolean);
+  const row = tracker.rows.find((r) => r.target === target);
+  const decide = (decision, done) => run(`decide-${job.id}`, async () => {
+    await api(`/profiles/${profileId}/jobs/${job.id}/decision`, { method: "PUT", json: { decision } });
+    await refresh();
+  }, done);
+  const facts = [{ "web search": "Found on the web", himalayas: "From Himalayas" }[job.source], job.location, job.remote && "Remote", job.employment_type, job.salary, job.posted_at && `Posted ${day(job.posted_at)}`].filter(Boolean);
   return (
     <li className="card">
       <div className="card-head">
@@ -118,13 +129,18 @@ function JobCard({ job, score, children }) {
           <h3>{job.title}</h3>
           <p className="muted">{[job.company, ...facts].filter(Boolean).join(" · ")}</p>
         </div>
+        <StudentBadge job={job} />
         {score && <Badge tone={VERDICT[score.verdict][0]}>{VERDICT[score.verdict][1]}</Badge>}
       </div>
       {children}
       {job.description && <details><summary>Job description</summary><p className="prose">{job.description}</p></details>}
       <div className="card-foot">
-        <TargetActions target={target} row={tracker.rows.find((r) => r.target === target)} />
-        <External href={job.url}>Open posting</External>
+        <TargetActions target={target} row={row} />
+        <span className="row">
+          {!row && <button type="button" className="quiet" onClick={() => decide("saved", "Saved to your applications.")}>Save</button>}
+          {score && !row?.saved && <button type="button" className="quiet" onClick={() => decide("hidden", "Hidden.")}>Not for me</button>}
+          <External href={job.url}>Open posting</External>
+        </span>
       </div>
     </li>
   );

@@ -14,7 +14,7 @@ class CompanyRow(BaseModel):
     contact_name: str | None
     purpose: str
     role: str | None
-    status: str  # pending / working / drafted / failed / skipped
+    status: str  # suggested / pending / working / drafted / failed / skipped
     outreach_id: str | None
     error: str | None
 
@@ -35,7 +35,7 @@ def _now() -> str:
 
 
 def create_list(conn: sqlite3.Connection, profile_id: str, filename: str | None, purpose: str, role: str | None,
-                rows: list[dict], blocked) -> str:
+                rows: list[dict], blocked, status: str = "pending") -> str:
     lid, now = str(uuid.uuid4()), _now()
     with conn:
         conn.execute("INSERT INTO company_lists (id, profile_id, filename, purpose, role, created_at)"
@@ -46,7 +46,7 @@ def create_list(conn: sqlite3.Connection, profile_id: str, filename: str | None,
                 "INSERT INTO companies (list_id, profile_id, name, email, website, contact_name, purpose, role,"
                 " status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (lid, profile_id, r["name"], r["email"], r["website"], r["contact_name"], r["purpose"], r["role"],
-                 "skipped" if skip else "pending", "On your do-not-contact list." if skip else None, now),
+                 "skipped" if skip else status, "On your do-not-contact list." if skip else r.get("why"), now),
             )
     return lid
 

@@ -8,7 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import settings_store
+from app import audit, settings_store
 from app.companies import service as lists
 from app.config import get_gemini_models, get_settings
 from app.deps import get_conn
@@ -78,7 +78,12 @@ def get_settings_(conn: sqlite3.Connection = Depends(get_conn)) -> AppSettings:
 @router.put("/settings", response_model=AppSettings,
             summary="Turn auto-send on or off (off: every email waits for your approval)")
 def put_settings(body: AppSettings, conn: sqlite3.Connection = Depends(get_conn)) -> AppSettings:
-    return settings_store.put(conn, body)
+    changes = body.model_dump(exclude_unset=True)  # so changing one setting leaves the others alone
+    if changes.get("paused") is False:
+        changes["pause_reason"] = None
+    saved = settings_store.put(conn, settings_store.get(conn).model_copy(update=changes))
+    audit.record(conn, None, "Changed settings", ", ".join(f"{k}: {v}" for k, v in changes.items()))
+    return saved
 
 
 @router.get("/status", summary="Is everything Scout needs set up and working?")
@@ -94,6 +99,8 @@ async def status(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
                    "models": get_gemini_models()},
         "gmail": mail,
         "auto_send": settings_store.get(conn).auto_send,
+        "paused": settings_store.get(conn).paused,
+        "pause_reason": settings_store.get(conn).pause_reason,
         "sends_today": outreach_repo.sent_in_last_day(conn),
         "max_sends_per_day": get_settings().max_sends_per_day,
         "jobs": {"stored": jobs["n"], "last_refreshed": jobs["last"]},

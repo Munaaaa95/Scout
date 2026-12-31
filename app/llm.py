@@ -7,6 +7,7 @@ suite, which stubs model calls) runs even where the SDK isn't installed.
 import asyncio
 import logging
 import re
+import time
 from functools import lru_cache
 from typing import TypeVar
 
@@ -41,6 +42,16 @@ def get_client():
     # Reads GEMINI_API_KEY (or GOOGLE_API_KEY) from the environment.
     # The timeout stops a stuck request from hanging the API; a timed-out model falls back to the next.
     return genai.Client(http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS))
+
+
+SKIP_AFTER_TIMEOUT = 600.0  # seconds
+_timed_out: dict[str, float] = {}  # model -> when it last timed out
+
+
+def _models() -> list[str]:
+    """Configured models in order, but ones that timed out lately go last, so each request doesn't wait for them."""
+    now = time.monotonic()
+    return sorted(get_gemini_models(), key=lambda m: now - _timed_out.get(m, float("-inf")) < SKIP_AFTER_TIMEOUT)
 
 
 async def _extract_once(model: str, system: str, user_content: str, schema: type[T]) -> T:
@@ -130,7 +141,7 @@ async def extract(*, system: str, user_content: str, schema: type[T]) -> T:
     """Ask Gemini for JSON validated against `schema`, trying each configured model in turn."""
     from google.genai import errors
 
-    models = get_gemini_models()
+    models = _models()
     last_error: LLMError | None = None
     for model in models:
         try:
@@ -144,6 +155,8 @@ async def extract(*, system: str, user_content: str, schema: type[T]) -> T:
             if exc.code not in _FALLBACK_CODES:
                 raise last_error
         except httpx2.TransportError as exc:  # timeout or network failure
+            if isinstance(exc, httpx2.TimeoutException):
+                _timed_out[model] = time.monotonic()
             last_error = LLMError(f"Gemini request to {model} failed: {type(exc).__name__}")
             last_error.__cause__ = exc
         except LLMError as exc:
@@ -158,7 +171,7 @@ async def search_grounded(prompt: str) -> list[tuple[str, str, str]]:
     from google.genai import errors, types
 
     last_error: LLMError | None = None
-    for model in get_gemini_models():
+    for model in _models():
         try:
             response = await get_client().aio.models.generate_content(
                 model=model, contents=prompt,
@@ -172,6 +185,8 @@ async def search_grounded(prompt: str) -> list[tuple[str, str, str]]:
                 raise last_error from exc
             continue
         except httpx2.TransportError as exc:
+            if isinstance(exc, httpx2.TimeoutException):
+                _timed_out[model] = time.monotonic()
             last_error = LLMError(f"Gemini search to {model} failed: {type(exc).__name__}")
             continue
         meta = response.candidates[0].grounding_metadata if response.candidates else None

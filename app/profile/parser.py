@@ -7,6 +7,9 @@ import pymupdf
 import pymupdf4llm
 
 
+MIN_TXT = 50  # bytes; anything shorter isn't a CV
+
+
 class UnsupportedFileError(ValueError):
     pass
 
@@ -17,7 +20,9 @@ def detect_type(data: bytes) -> str:
         return "pdf"
     if data.startswith(b"PK\x03\x04"):  # DOCX is a zip archive
         return "docx"
-    raise UnsupportedFileError("Only PDF and DOCX files are supported.")
+    if len(data) >= MIN_TXT and b"\x00" not in data:
+        return "txt"
+    raise UnsupportedFileError("Only PDF, Word (.docx) and text files are supported.")
 
 
 def pdf_to_text(data: bytes) -> str:
@@ -41,10 +46,17 @@ def docx_to_text(data: bytes) -> str:
     return "\n".join(lines)
 
 
+def txt_to_text(data: bytes) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
 def extract_text(data: bytes) -> tuple[str, str]:
     """Return (file_type, text)."""
     file_type = detect_type(data)
-    text = pdf_to_text(data) if file_type == "pdf" else docx_to_text(data)
+    text = {"pdf": pdf_to_text, "docx": docx_to_text, "txt": txt_to_text}[file_type](data)
     text = text.strip()
     if not text:
         raise UnsupportedFileError(

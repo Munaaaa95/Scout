@@ -27,9 +27,18 @@ def save(conn: sqlite3.Connection, profile_id: str, assessments: list[Assessment
         )
 
 
+def decide(conn: sqlite3.Connection, profile_id: str, job_id: int, decision: str | None) -> None:
+    """Your own say on a job, whatever its score: 'saved', 'hidden', or None to undo."""
+    with conn:
+        conn.execute("DELETE FROM job_decisions WHERE profile_id = ? AND job_id = ?", (profile_id, job_id))
+        if decision:
+            conn.execute("INSERT INTO job_decisions VALUES (?, ?, ?)", (profile_id, job_id, decision))
+
+
 def list_matches(conn: sqlite3.Connection, profile_id: str, *, min_score: int = 0, limit: int = 50) -> list[MatchOut]:
     rows = conn.execute(
-        "SELECT * FROM matches WHERE profile_id = ? AND score >= ? ORDER BY score DESC, created_at DESC LIMIT ?",
+        "SELECT * FROM matches WHERE profile_id = ? AND score >= ? AND job_id NOT IN"
+        " (SELECT job_id FROM job_decisions WHERE profile_id = matches.profile_id AND decision = 'hidden') ORDER BY score DESC, created_at DESC LIMIT ?",
         (profile_id, min_score, limit),
     ).fetchall()
     out = []

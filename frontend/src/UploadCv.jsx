@@ -15,12 +15,12 @@ export default function UploadCv({ onDone }) {
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); send(e.dataTransfer.files[0]); }}>
-      <input ref={input} type="file" hidden accept=".pdf,.docx" aria-label="CV file"
+      <input ref={input} type="file" hidden accept=".pdf,.docx,.txt" aria-label="CV file"
         onChange={(e) => { send(e.target.files[0]); e.target.value = ""; }} />
       <button type="button" className="primary" disabled={working} onClick={() => input.current.click()}>
-        {working ? <><span className="spinner" />Reading your CV…</> : "Choose your CV"}
+        {working ? <><span className="spinner" />Reading your CV…</> : "Upload your CV"}
       </button>
-      <span className="muted">or drop it here. PDF or Word. Its text is sent to Gemini to read.</span>
+      <span className="muted">or drop it here. PDF, Word or text. Its text is sent to Gemini to read.</span>
     </div>
   );
 }

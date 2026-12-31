@@ -3,7 +3,7 @@ import { api, plural, PURPOSE, when } from "../api.js";
 import { useScout } from "../context.js";
 import { Badge, Empty, Field, Loading, Note, Page, TaskButton } from "../ui.jsx";
 
-const TONE = { drafted: "dark", working: "mid", pending: "outline", failed: "dashed", skipped: "muted" };
+const TONE = { suggested: "light", drafted: "dark", working: "mid", pending: "outline", failed: "dashed", skipped: "muted" };
 const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
 
 export default function Companies() {
@@ -55,7 +55,7 @@ function List({ list }) {
   const { run, read, refresh, status } = useScout();
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState(null);
-  const c = list.counts, all = total(c), done = (c.drafted || 0) + (c.failed || 0) + (c.skipped || 0);
+  const c = list.counts, all = total(c), done = (c.drafted || 0) + (c.failed || 0) + (c.skipped || 0) + (c.suggested || 0);
   useEffect(() => {
     if (open) read(`/company-lists/${list.id}`).then((r) => r && setRows(r.rows));
   }, [open, status]);
@@ -67,7 +67,7 @@ function List({ list }) {
       </div>
       <progress max={all || 1} value={done} aria-label={`${done} of ${all} done`} />
       <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>{done} of {all} done</summary>
+        <summary>{c.suggested ? `${plural(all, "company", "companies")}. Draft emails from Applications` : `${done} of ${all} done`}</summary>
         {rows ? (
           <ul className="plain-list">{rows.map((r) => (
             <li key={r.id}><span><strong>{r.name}</strong> <span className="muted">{r.error || r.email || "No email address"}</span></span>

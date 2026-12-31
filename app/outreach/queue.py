@@ -6,6 +6,8 @@ Follows Scout's email rules (app/prompts/email_rules.md):
   emails Scout can't settle on its own still wait for you;
 - auto-send tries again later when the daily cap is reached or Gmail isn't connected, but
   never when an email might already have gone out: those wait for you;
+- auto-send works on weekdays in business hours and leaves a random gap between emails;
+- pausing stops every send at once, and reporting a bounce pauses automatically;
 - any edit puts an approved email back to draft, and sending always rebuilds the Gmail
   draft from the approved text;
 - no passwords, ID or account numbers, and no leftover placeholders, can be approved;
@@ -17,18 +19,20 @@ Follows Scout's email rules (app/prompts/email_rules.md):
 
 import asyncio
 import logging
+import random
 import re
 import sqlite3
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 
-from app import llm, settings_store
+from app import audit, llm, settings_store
 from app.config import get_settings
 from app.cover_letters import repository as letters
 from app.cover_letters.render import render as render_letter
-from app.deps import get_conn
-from app.outreach import gmail, repository
+from app.deps import confirmed_profile, get_conn
+from app.outreach import after_sending, gmail, repository
 from app.outreach.models import (
     BlockedOut, BlockRequest, CompanyResearch, OutreachEdit, OutreachOut, OutreachRequest, Status,
 )
@@ -46,6 +50,8 @@ router = APIRouter(tags=["outreach"])
 log = logging.getLogger(__name__)
 
 EDITABLE = ("draft", "approved")
+BUSINESS_HOURS = range(9, 17)  # auto-send only; this computer's local time
+AUTO_GAP_MINUTES = (5, 20)
 RETRY_EVERY = 600  # seconds between attempts to send auto-approved emails that had to wait
 RETRY_NOTE = " Scout will try again automatically while auto-send is on."
 INTERRUPTED = ("Scout stopped while sending this email, so it may or may not have gone out. Check your Gmail Sent "
@@ -124,13 +130,22 @@ async def draft_outreach(
     except llm.LLMError as exc:  # research is a nice-to-have; write from the posting alone
         found, site_text = CompanyResearch(website=company_url, recipients_found=recipients,
                                            site_error=f"Couldn't research the company: {exc}"), ""
+    from_site = next((c for c in found.contacts if not repository.is_blocked(conn, c.text)), None)
+    if not to and from_site:
+        to, to_source = from_site.text, "company website"
     siwes = profile.preferences.siwes
     subject, text, report = await write_email(
         profile=profile.profile, raw_text=profiles.get_raw_text(conn, profile.id) or "",
         portfolio=profile.portfolio, target=target, research=found, site_text=site_text, cv=cv,
         match_reasons=repository.match_reasons(conn, profile.id, target.job_id),
         attached=attached, letter_attached=letter_attached, to_name=to_name, siwes=siwes,
+        journey=profile.preferences.journey, voice=profile.preferences.voice_sample,
     )
+
+    if to_source == "company website":
+        report.hold_reasons.append(f"{to} is printed on {from_site.source_url}. Check it's the right place to write to.")
+    elif to_source == "job posting" and target.source == "web search":
+        report.hold_reasons.append(f"{to} came from a page found by web search. Check it belongs to this job.")
 
     if not to:
         why = "every address in it is on your do-not-contact list" if recipients else "no email address was given"
@@ -157,7 +172,21 @@ async def draft_outreach(
         tailored_cv_id=tailored_cv_id if attached else None, cover_letter_id=letter_id if letter_attached else None,
         to=to, to_source=to_source, subject=subject, body=text, research=found, report=report,
     )
+    audit.record(conn, profile.id, "Drafted an email", f"{target.company or 'Unknown company'}: {subject}")
     return await maybe_auto_send(conn, o)
+
+
+def auto_hold(conn: sqlite3.Connection, now: datetime | None = None) -> str | None:
+    """Why auto-send should wait right now, or None."""
+    now = now or datetime.now().astimezone()
+    if now.weekday() > 4 or now.hour not in BUSINESS_HOURS:
+        return f"Auto-send works on weekdays from {BUSINESS_HOURS.start}:00 to {BUSINESS_HOURS.stop}:00."
+    last = conn.execute("SELECT id, sent_at FROM outreach WHERE status = 'sent' ORDER BY sent_at DESC LIMIT 1").fetchone()
+    if last:
+        gap = random.Random(last["id"]).uniform(*AUTO_GAP_MINUTES)  # random, but the same each time it's checked
+        if (now - datetime.fromisoformat(last["sent_at"])).total_seconds() < gap * 60:
+            return "Auto-send leaves a few minutes between emails."
+    return None
 
 
 async def maybe_auto_send(conn: sqlite3.Connection, o: OutreachOut) -> OutreachOut:
@@ -170,6 +199,8 @@ async def maybe_auto_send(conn: sqlite3.Connection, o: OutreachOut) -> OutreachO
                                  approved_by="auto-send"):
         return _get(conn, o.id)
     try:
+        if wait := auto_hold(conn):
+            raise OutreachError(429, wait, retry=True)
         return await send_now(conn, _get(conn, o.id))
     except OutreachError as exc:  # stays approved, error recorded
         _record_failure(conn, o.id, exc)
@@ -194,6 +225,8 @@ async def retry_waiting(conn: sqlite3.Connection) -> int:
             repository.update(conn, o.id, error=" ".join(problems), auto_retry=0)
             continue
         try:
+            if wait := auto_hold(conn):
+                raise OutreachError(429, wait, retry=True)
             await send_now(conn, o)
             sent += 1
         except OutreachError as exc:
@@ -271,8 +304,12 @@ async def send_now(conn: sqlite3.Connection, o: OutreachOut) -> OutreachOut:
         raise OutreachError(409, "This email was already sent.")
     if o.status != "approved":
         raise OutreachError(409, f"Only approved emails can be sent; this one is {o.status}.")
+    if settings_store.get(conn).paused:
+        raise OutreachError(409, "Sending is paused. Turn it back on in Settings.", retry=True)
     if repository.is_blocked(conn, o.to):
         raise OutreachError(409, f"{o.to} is on your do-not-contact list.")
+    if o.follow_up_of and after_sending.outcome_of(conn, o) not in after_sending.STILL_WAITING:
+        raise OutreachError(409, "You've recorded an outcome for this application, so this follow-up won't be sent.")
     if repository.already_sent(conn, o):
         raise OutreachError(409, f"You've already emailed {o.to} about this.")
     cap = get_settings().max_sends_per_day
@@ -303,6 +340,7 @@ async def send_now(conn: sqlite3.Connection, o: OutreachOut) -> OutreachOut:
 
     repository.transition(conn, o.id, "sending", "sent", gmail_message_id=message_id,
                           sent_at=repository.now(), error=None)
+    audit.record(conn, o.profile_id, "Sent an email", f"To {o.to}: {o.subject} (approved by {o.approved_by})")
     return _get(conn, o.id)
 
 
@@ -313,9 +351,7 @@ async def send_now(conn: sqlite3.Connection, o: OutreachOut) -> OutreachOut:
     summary="Research the company and draft a fact-checked cold email for a job or uploaded company",
 )
 async def create(profile_id: str, body: OutreachRequest, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
-    profile = profiles.get(conn, profile_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found.")
+    profile = confirmed_profile(conn, profile_id)
     try:
         target = load_target(conn, profile_id, body.job_id, body.company_id)
     except TargetNotFound as exc:
@@ -420,6 +456,7 @@ def approve(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> O
     if not repository.transition(conn, outreach_id, "draft", "approved", approved_at=repository.now(),
                                  approved_by="you"):
         raise HTTPException(409, "This email changed while you were approving it; review it again.")
+    audit.record(conn, o.profile_id, "Approved an email", f"To {o.to}: {o.subject}")
     return _get(conn, outreach_id)
 
 
@@ -431,6 +468,7 @@ async def discard(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)
     await run_in_threadpool(_forget_gmail_draft, o.gmail_draft_id)
     if not repository.transition(conn, outreach_id, o.status, "discarded", gmail_draft_id=None):
         raise HTTPException(409, "This email changed meanwhile; try again.")
+    audit.record(conn, o.profile_id, "Discarded an email", o.subject)
     return _get(conn, outreach_id)
 
 
@@ -468,6 +506,71 @@ async def send(
         return await send_now(conn, o)
     except OutreachError as exc:
         raise _http(exc) from exc
+
+
+# ---------- after sending ----------
+
+async def _llm_call(work):
+    try:
+        return await work
+    except after_sending.FollowUpError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except llm.LLMRateLimited as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except llm.LLMError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@router.post("/outreach/{outreach_id}/follow-up", response_model=OutreachOut, status_code=201,
+             summary="Draft a follow-up: after 7 days without a reply, at most two; always waits for approval")
+async def follow_up(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> OutreachOut:
+    o = _get(conn, outreach_id)
+    profile = confirmed_profile(conn, o.profile_id)
+    return await _llm_call(after_sending.follow_up(
+        conn, o, profile, profiles.get_raw_text(conn, profile.id) or "", _target_of(conn, o)))
+
+
+def _outcome(conn: sqlite3.Connection, o: OutreachOut, outcome: str) -> None:
+    from app.tracker.service import set_outcome
+
+    row = conn.execute("SELECT notes FROM tracker_outcomes WHERE profile_id = ? AND target = ?", (o.profile_id, o.target)).fetchone()
+    set_outcome(conn, o.profile_id, o.target, outcome, row["notes"] if row else None)
+
+
+@router.post("/outreach/{outreach_id}/reply", response_model=after_sending.ReplyOut,
+             summary="Paste a reply you got: Scout says what it means and suggests an answer (never sent for you)")
+async def reply(outreach_id: str, body: after_sending.ReplyRequest, conn: sqlite3.Connection = Depends(get_conn)) -> after_sending.ReplyOut:
+    o = _get(conn, outreach_id)
+    if o.status != "sent":
+        raise HTTPException(409, "Only sent emails can have replies.")
+    profile = confirmed_profile(conn, o.profile_id)
+    out = await _llm_call(after_sending.read_reply(conn, o, profile, profiles.get_raw_text(conn, profile.id) or "", body.text))
+    if out.label == "unsubscribe":
+        repository.block(conn, o.to, "asked not to be contacted")
+    if out.label != "out_of_office" and after_sending.outcome_of(conn, o) in (None, "applied", "no_response"):
+        _outcome(conn, o, "rejected" if out.label in ("not_interested", "unsubscribe") else "replied")
+    audit.record(conn, o.profile_id, "Recorded a reply", f"{o.company or o.to}: {out.label}")
+    return out
+
+
+@router.get("/outreach/{outreach_id}/history", summary="Earlier versions, follow-ups and replies for an email")
+def history(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    o = _get(conn, outreach_id)
+    return {"versions": repository.versions(conn, o.id), "replies": repository.replies(conn, o.id),
+            "follow_ups": [{"id": f.id, "status": f.status, "sent_at": f.sent_at} for f in repository.follow_ups(conn, o.follow_up_of or o.id)],
+            "follow_up_blocked": after_sending.why_not(conn, o)}
+
+
+@router.post("/outreach/{outreach_id}/bounced", status_code=204,
+             summary="This email bounced: never write to that address again, and pause sending until you've looked")
+def bounced(outreach_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> None:
+    o = _get(conn, outreach_id)
+    if o.status != "sent":
+        raise HTTPException(409, "Only sent emails can bounce.")
+    repository.block(conn, o.to, "bounced")
+    settings_store.put(conn, settings_store.get(conn).model_copy(
+        update={"paused": True, "pause_reason": f"An email to {o.to} bounced. Check your other addresses before sending more."}))
+    audit.record(conn, o.profile_id, "Recorded a bounce", f"{o.to}. Sending paused.")
 
 
 # ---------- do-not-contact list ----------

@@ -75,13 +75,14 @@ async def write_letter(
     *, profile: CVProfile, raw_text: str, portfolio: list[PortfolioItem], target: Target,
     research: CompanyResearch, site_text: str, cv: TailoredCV | None, match_reasons: list[str],
     to_name: str | None = None, siwes: SiwesDetails | None = None,
+    journey: str | None = None, voice: str | None = None,
 ) -> tuple[CoverLetter, LetterReport]:
-    candidate = w.candidate_material(profile, raw_text, portfolio, cv)
+    candidate = w.candidate_material(profile, raw_text, portfolio, cv, journey)
     content = (
         f"<candidate>\n{json.dumps(candidate, ensure_ascii=False)}\n</candidate>\n\n"
         f"<target>\n{json.dumps(target.payload(), ensure_ascii=False)}\n</target>\n\n"
         f"<company_research>\n{json.dumps(w.research_payload(research), ensure_ascii=False)}\n</company_research>\n\n"
-        f"<why_it_fits>\n{json.dumps(match_reasons, ensure_ascii=False)}\n</why_it_fits>"
+        f"<why_it_fits>\n{json.dumps(match_reasons, ensure_ascii=False)}\n</why_it_fits>" + w.voice_block(voice)
     )
     draft = await llm.extract(system=writer_prompt(), user_content=content, schema=CoverLetterDraft)
     report = LetterReport(notes=draft.notes)

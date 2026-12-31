@@ -9,6 +9,8 @@ class AppSettings(BaseModel):
         False, description="Send emails that pass every check without waiting for your approval. Emails Scout "
                            "can't settle on its own (no recipient, missing SIWES details, unrequested attachment) "
                            "still wait in your review queue. Daily cap and do-not-contact list still apply.")
+    paused: bool = Field(False, description="Stops every send, yours and auto-send's, until you turn it off.")
+    pause_reason: str | None = None
 
 
 def get(conn: sqlite3.Connection) -> AppSettings:

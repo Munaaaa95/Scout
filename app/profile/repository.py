@@ -22,6 +22,7 @@ def _row_to_out(row: sqlite3.Row) -> ProfileOut:
         profile=CVProfile.model_validate_json(row["data"]),
         preferences=Preferences.model_validate_json(row["preferences"]),
         portfolio=_ITEMS.validate_json(row["portfolio"]),
+        confirmed_at=row["confirmed_at"],
     )
 
 
@@ -53,6 +54,7 @@ def update(
     if profile is not None:
         sets.append("data = ?")
         params.append(profile.model_dump_json())
+        sets.append("confirmed_at = NULL")  # changed details need confirming again
     if preferences is not None:
         sets.append("preferences = ?")
         params.append(preferences.model_dump_json())
@@ -62,6 +64,12 @@ def update(
     with conn:
         cur = conn.execute(f"UPDATE profiles SET {', '.join(sets)} WHERE id = ?", (*params, profile_id))
     return get(conn, profile_id) if cur.rowcount else None
+
+
+def confirm(conn: sqlite3.Connection, profile_id: str) -> ProfileOut | None:
+    with conn:
+        conn.execute("UPDATE profiles SET confirmed_at = ? WHERE id = ?", (_now(), profile_id))
+    return get(conn, profile_id)
 
 
 def get_raw_text(conn: sqlite3.Connection, profile_id: str) -> str | None:

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -68,6 +70,12 @@ class Preferences(BaseModel):
     salary_currency: str | None = None
     notes: str | None = None
     siwes: SiwesDetails | None = None
+    job_types: list[Literal["Full-time jobs", "Internships", "SIWES", "Contract work"]] = Field(default_factory=list)
+    excluded_industries: list[str] = Field(default_factory=list)
+    availability: str | None = Field(None, max_length=200)
+    work_authorization: str | None = Field(None, max_length=200)
+    journey: str | None = Field(None, max_length=4000, description="Your own account of your niche and path; may be used as fact.")
+    voice_sample: str | None = Field(None, max_length=4000, description="Your own writing, for tone only; never a source of facts.")
 
 
 class PortfolioItem(BaseModel):
@@ -90,3 +98,4 @@ class ProfileOut(BaseModel):
     profile: CVProfile
     preferences: Preferences
     portfolio: list[PortfolioItem] = []
+    confirmed_at: str | None = None

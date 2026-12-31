@@ -241,6 +241,22 @@ def rule_warnings(cv: TailoredCV, profile: CVProfile) -> list[str]:
     return warnings
 
 
+def keyword_check(keywords: list[str], job: JobOut, cv: TailoredCV) -> tuple[list[str], list[str]]:
+    """Which of the posting's own terms the finished CV contains, as an applicant tracking system would look."""
+    def words(text: str) -> str:
+        return " " + " ".join(re.findall(r"[a-z0-9+#]+", text.lower())) + " "
+    posting, text = words(f"{job.title} {job.description}"), words(json.dumps(
+        cv.model_dump(exclude={"links", "section_order", "email", "phone"}, exclude_none=True), ensure_ascii=False))
+    covered, missing, seen = [], [], set()
+    for k in keywords:
+        key = words(k)
+        if not key.strip() or key in seen or key not in posting:
+            continue
+        seen.add(key)
+        (covered if key in text else missing).append(k.strip())
+    return covered[:15], missing[:15]
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9+#]", "", s.lower())
 
@@ -397,6 +413,7 @@ async def tailor(
         languages=profile.languages,
         section_order=_section_order(d.section_order),
     )
+    report.keywords_covered, report.keywords_missing = keyword_check(d.keywords, job, cv)
     report.warnings = rule_warnings(cv, profile)
     return cv, report
 

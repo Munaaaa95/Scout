@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, day, splitList } from "../api.js";
+import { go } from "../App.jsx";
+import { api, day, splitList, when } from "../api.js";
 import { useScout } from "../context.js";
 import { Field, Page, TaskButton } from "../ui.jsx";
 
@@ -24,13 +25,45 @@ export default function Settings() {
       <section className="panel">
         <div className="section-head">
           <div><h2 id="auto-label">Auto-send</h2>
-            <p className="muted">{status.auto_send ? "Emails that pass every check are sent without asking you." : "Every email waits for your approval."} The limit of {status.max_sends_per_day} emails in 24 hours and the do-not-contact list always apply.</p></div>
+            <p className="muted">{status.auto_send ? "Emails that pass every check are sent without asking you, on weekdays from 9:00 to 17:00 with a few minutes between them." : "Every email waits for your approval."} The limit of {status.max_sends_per_day} emails in 24 hours and the do-not-contact list always apply.</p></div>
           <button type="button" role="switch" className="switch" aria-checked={status.auto_send} aria-labelledby="auto-label" onClick={toggle}><span /></button>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="section-head">
+          <div><h2 id="pause-label">Pause all sending</h2>
+            <p className="muted">{status.paused ? status.pause_reason || "Nothing can be sent, by you or by auto-send." : "Stops every email at once, including auto-send."}</p></div>
+          <button type="button" role="switch" className="switch" aria-checked={status.paused} aria-labelledby="pause-label"
+            onClick={() => run("pause", async () => { await api("/settings", { method: "PUT", json: { paused: !status.paused } }); await refresh(); }, status.paused ? "Sending is back on." : "Sending is paused.")}><span /></button>
         </div>
       </section>
       {profile && <Siwes />}
       <DoNotContact />
+      {profile && <YourData />}
     </Page>
+  );
+}
+
+function YourData() {
+  const { profile, run, read, confirm, loadProfiles } = useScout();
+  const [items, setItems] = useState(null);
+  const remove = async () => {
+    if (!await confirm("Delete this profile?", `This permanently deletes ${profile.profile.full_name}'s CV, matches, applications, letters and email history from Scout. Emails already sent aren't affected. The do-not-contact list is kept.`, "Delete everything")) return;
+    run("delete-profile", async () => { await api(`/profiles/${profile.id}`, { method: "DELETE" }); await loadProfiles(); go("overview"); }, "Profile deleted.");
+  };
+  return (
+    <section className="panel">
+      <h2>Your data</h2>
+      <p className="muted">Everything is stored on this computer. CV text and job details are sent to Gemini when Scout needs to read or write something.</p>
+      <div className="row">
+        <a className="button" href={`/profiles/${profile.id}/export`}>Download my data</a>
+        <TaskButton task="delete-profile" busyLabel="Deleting…" onClick={remove}>Delete this profile</TaskButton>
+      </div>
+      <details onToggle={async (e) => { if (e.currentTarget.open) { const r = await read(`/profiles/${profile.id}/activity`); if (r) setItems(r); } }}>
+        <summary>Activity history</summary>
+        <ul className="plain-list">{(items || []).map((a, i) => <li key={i}><span><strong>{a.action}</strong> {a.detail}</span><span className="muted">{when(a.at)}</span></li>)}</ul>
+      </details>
+    </section>
   );
 }
 

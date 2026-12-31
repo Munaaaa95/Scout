@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { go } from "../App.jsx";
-import { when } from "../api.js";
+import { day, plural } from "../api.js";
 import { useScout } from "../context.js";
-import { Page, StageBadge, TaskButton } from "../ui.jsx";
+import SearchPanel from "../SearchPanel.jsx";
+import { Note, Page, StageBadge } from "../ui.jsx";
 import UploadCv from "../UploadCv.jsx";
 
 const GROUPS = [
@@ -14,51 +16,59 @@ const GROUPS = [
 ];
 
 export default function Overview() {
-  const { status, profile, tracker, refreshJobs, findMatches, results } = useScout();
-  const prefs = profile?.preferences;
-  const matched = Boolean(tracker?.rows.some((r) => r.match_score != null) || results.match);
-  const steps = [
-    { title: "Add your CV", done: Boolean(profile), text: profile ? `Using ${profile.profile.full_name}'s CV.` : "Scout reads it once and builds everything from it.",
-      action: profile ? <button type="button" onClick={() => go("profile")}>Check details</button> : <UploadCv onDone={() => go("profile")} /> },
-    { title: "Say what you want", done: Boolean(prefs?.target_roles.length), text: prefs?.target_roles.length ? prefs.target_roles.join(", ") : "The roles and places you're interested in.",
-      action: <button type="button" disabled={!profile} onClick={() => go("profile/preferences")}>{prefs?.target_roles.length ? "Change" : "Set preferences"}</button> },
-    { title: "Get the latest jobs", done: status.jobs.stored > 0, text: status.jobs.stored ? `${status.jobs.stored} stored. Updated ${when(status.jobs.last_refreshed)}.` : "From Nigerian job boards and company career pages.",
-      action: <TaskButton task="refresh-jobs" busyLabel="Getting jobs…" onClick={refreshJobs}>{status.jobs.stored ? "Get new jobs" : "Get jobs"}</TaskButton> },
-    { title: "Find your matches", done: matched, text: "Gemini scores the best fits. This can take a few minutes.",
-      action: <TaskButton task="find-matches" busyLabel="Matching…" disabled={!profile || !status.jobs.stored}
-        onClick={async () => { if (await findMatches()) go("jobs"); }}>{matched ? "Match again" : "Find matches"}</TaskButton> },
-  ];
-  const next = steps.findIndex((s) => !s.done);
-  const recent = tracker?.rows.slice(0, 5) || [];
+  const { profile, tracker } = useScout();
+  const [replacing, setReplacing] = useState(false);
+  if (!profile) return <Welcome />;
+  const cv = profile.profile;
+  const due = tracker.rows.filter((r) => r.follow_up_due);
+  const first = cv.full_name.split(" ")[0].toLowerCase().replace(/^./, (c) => c.toUpperCase());
   return (
-    <Page title={profile ? `Hello, ${profile.profile.full_name.split(" ")[0]}` : "Welcome to Scout"}
-      intro={next >= 0 ? "Finish these steps to see jobs that fit you." : "Here's where your job search stands."}>
-      {tracker?.rows.length > 0 && (
-        <dl className="figures">
-          {GROUPS.map(([label, stages]) => (
-            <div key={label}><dt>{label}</dt><dd>{stages.reduce((n, s) => n + (tracker.counts[s] || 0), 0)}</dd></div>
-          ))}
-        </dl>
+    <Page title={`Hello, ${first}`} intro="Here's where your job search stands.">
+      {!profile.confirmed_at && (
+        <Note strong><strong>Check what Scout read from your CV.</strong> Nothing is searched or written until you confirm it's right.
+          <div className="row gap-top"><button type="button" className="primary" onClick={() => go("profile")}>Check my details</button></div></Note>
       )}
-      <ol className="steps">
-        {steps.map((s, i) => (
-          <li key={s.title} className={s.done ? "done" : i === next ? "next" : ""}>
-            <span className="mark" aria-hidden="true">{s.done ? "✓" : i + 1}</span>
-            <div><h2>{s.title}{s.done && <span className="sr"> (done)</span>}</h2><p className="muted">{s.text}</p></div>
-            {s.action}
-          </li>
-        ))}
-      </ol>
-      {recent.length > 0 && (
+      <SearchPanel key={profile.id + profile.updated_at} />
+      <section className="panel">
+        <div className="section-head">
+          <div><h2>Your CV</h2><p className="muted">{cv.full_name}, added {day(profile.created_at)}. {plural(cv.skills.length, "skill")}, {plural(cv.experience.length, "role")}{profile.confirmed_at ? ". Confirmed." : ". Not confirmed yet."}</p></div>
+          <div className="row">
+            <button type="button" onClick={() => go("profile")}>View and edit</button>
+            <button type="button" aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>Upload a new CV</button>
+          </div>
+        </div>
+        {replacing && <><p className="muted">A new CV starts its own profile, with separate matches and applications. This one is kept.</p><UploadCv onDone={() => go("profile")} /></>}
+      </section>
+      {due.length > 0 && (
+        <section>
+          <h2>Ready to follow up</h2>
+          <ul className="plain-list">{due.map((r) => <li key={r.target}><span><strong>{r.company}</strong> {r.title} <span className="muted">Emailed {day(r.sent_at)}, no reply recorded</span></span><a href={`#/emails/${r.outreach_id}`}>Follow up</a></li>)}</ul>
+        </section>
+      )}
+      {tracker.rows.length > 0 && <>
+        <dl className="figures">
+          {GROUPS.map(([label, stages]) => <div key={label}><dt>{label}</dt><dd>{stages.reduce((n, s) => n + (tracker.counts[s] || 0), 0)}</dd></div>)}
+        </dl>
         <section>
           <div className="section-head"><h2>Latest activity</h2><a href="#/applications">All applications</a></div>
           <ul className="plain-list">
-            {recent.map((r) => (
-              <li key={r.target}><span><strong>{r.company || "Unknown company"}</strong> {r.title}</span><StageBadge row={r} /></li>
-            ))}
+            {tracker.rows.slice(0, 5).map((r) => <li key={r.target}><span><strong>{r.company || "Unknown company"}</strong> {r.title}</span><StageBadge row={r} /></li>)}
           </ul>
         </section>
-      )}
+      </>}
+    </Page>
+  );
+}
+
+function Welcome() {
+  return (
+    <Page title="Start with your CV" intro="Scout reads it once, then uses it to find jobs, tailor your CV and write to employers.">
+      <UploadCv onDone={() => go("profile")} />
+      <ol className="how">
+        <li><strong>Check your details</strong><span>Correct anything Scout misread. It only ever uses facts you've confirmed.</span></li>
+        <li><strong>Let Scout search</strong><span>It looks through job boards and the web, then scores what it finds.</span></li>
+        <li><strong>Approve what goes out</strong><span>Read and edit each tailored CV, letter and email before sending.</span></li>
+      </ol>
     </Page>
   );
 }

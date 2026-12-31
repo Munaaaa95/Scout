@@ -37,6 +37,8 @@ class TailoringDraft(BaseModel):
         default_factory=list, description="Up to 3 portfolio items that best show what this job needs."
     )
     notes: list[str] = Field(default_factory=list, description="Briefly, what was emphasised for this job and why.")
+    keywords: list[str] = Field(
+        default_factory=list, description="Up to 15 skills, tools and qualifications the posting asks for, as it spells them.")
     section_order: list[str] = Field(
         default_factory=list,
         description="Sections in order of importance for this job, from: summary, skills, experience, projects, "
@@ -88,6 +90,8 @@ class FactCheckReport(BaseModel):
     corrections: list[Correction] = []
     dropped_skills: list[str] = []
     notes: list[str] = []  # the model's own notes on what it emphasised
+    keywords_covered: list[str] = []  # the posting's key terms that the CV contains
+    keywords_missing: list[str] = []  # ones it doesn't; never added, because the profile doesn't support them
     warnings: list[str] = []  # CV-rule issues Scout can't fix without changing facts: for you to look at
 
 

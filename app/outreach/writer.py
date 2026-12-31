@@ -264,8 +264,9 @@ def opening_line(target: Target) -> str:
 # ---------- shared pipeline (emails and cover letters) ----------
 
 def candidate_material(profile: CVProfile, raw_text: str, portfolio: list[PortfolioItem],
-                       cv: TailoredCV | None) -> dict:
+                       cv: TailoredCV | None, journey: str | None = None) -> dict:
     return {
+        "own_account": journey,
         "profile": profile.model_dump(exclude_none=True),
         "tailored_cv_for_this_job": cv.model_dump(exclude_none=True) if cv else None,
         "portfolio": [
@@ -275,6 +276,26 @@ def candidate_material(profile: CVProfile, raw_text: str, portfolio: list[Portfo
         ],
         "original_cv_text": raw_text,
     }
+
+
+def voice_block(voice: str | None) -> str:
+    """The candidate's own writing, to match its tone. It isn't a source: facts from it fail the fact-check."""
+    if not voice:
+        return ""
+    return ("\n\n<voice_sample>\n" + json.dumps(voice, ensure_ascii=False) + "\n</voice_sample>\n"
+            "Match the voice sample's tone and sentence length where the rules allow. Take no facts from it.")
+
+
+def subject_options(target: Target, profile: CVProfile, siwes: SiwesDetails | None = None) -> list[str]:
+    """Two or three truthful subjects, the default first."""
+    name, at = profile.full_name, f" at {target.company}" if target.company else ""
+    what = target.role or {"job": "Role", "internship": "Internship", "siwes": "SIWES placement"}[target.purpose]
+    if target.kind == "job":
+        extra = [f"{what} application - {name}", f"Applying for {what}{at}"]
+    else:
+        kind = {"job": "role", "internship": "internship", "siwes": "SIWES placement"}[target.purpose]
+        extra = [f"Question about a {kind}{at}".replace("a internship", "an internship"), f"{name}: {kind} request"]
+    return list(dict.fromkeys([subject_line(target, profile, siwes), *(s for s in extra if len(s) <= 90)]))
 
 
 def research_payload(research: CompanyResearch) -> dict:
@@ -351,21 +372,21 @@ async def write_email(
     *, profile: CVProfile, raw_text: str, portfolio: list[PortfolioItem], target: Target,
     research: CompanyResearch, site_text: str, cv: TailoredCV | None, match_reasons: list[str],
     attached: bool = False, letter_attached: bool = False, to_name: str | None = None,
-    siwes: SiwesDetails | None = None,
+    siwes: SiwesDetails | None = None, journey: str | None = None, voice: str | None = None,
 ) -> tuple[str, str, EmailReport]:
     """Returns (subject, body, report). Raises LLMError if no proof point survives the fact-check.
 
     `cv` is the tailored CV to draw wording from; `attached` says whether it goes with the email.
     """
-    candidate = candidate_material(profile, raw_text, portfolio, cv)
+    candidate = candidate_material(profile, raw_text, portfolio, cv, journey)
     content = (
         f"<candidate>\n{json.dumps(candidate, ensure_ascii=False)}\n</candidate>\n\n"
         f"<target>\n{json.dumps(target.payload(), ensure_ascii=False)}\n</target>\n\n"
         f"<company_research>\n{json.dumps(research_payload(research), ensure_ascii=False)}\n</company_research>\n\n"
-        f"<why_it_fits>\n{json.dumps(match_reasons, ensure_ascii=False)}\n</why_it_fits>"
+        f"<why_it_fits>\n{json.dumps(match_reasons, ensure_ascii=False)}\n</why_it_fits>" + voice_block(voice)
     )
     draft = await llm.extract(system=writer_prompt(), user_content=content, schema=EmailDraft)
-    report = EmailReport(notes=draft.notes)
+    report = EmailReport(notes=draft.notes, subject_options=subject_options(target, profile, siwes))
 
     sources = {
         "candidate": json.dumps(candidate, ensure_ascii=False),

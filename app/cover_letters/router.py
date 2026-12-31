@@ -4,12 +4,12 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
-from app import documents, llm
+from app import audit, documents, llm
 from app.cover_letters import repository
 from app.cover_letters.models import CoverLetterEdit, CoverLetterOut, CoverLetterRequest
 from app.cover_letters.render import render, render_pdf
 from app.cover_letters.writer import write_letter
-from app.deps import get_conn
+from app.deps import confirmed_profile, get_conn
 from app.outreach import repository as outreach_repo
 from app.outreach.models import CompanyResearch
 from app.outreach.research import find_recipients, research, website_for
@@ -24,9 +24,7 @@ router = APIRouter(tags=["cover letters"])
 @router.post("/profiles/{profile_id}/cover-letters", response_model=CoverLetterOut, status_code=201,
              summary="Write a fact-checked cover letter for a job or an uploaded company")
 async def create(profile_id: str, body: CoverLetterRequest, conn: sqlite3.Connection = Depends(get_conn)) -> CoverLetterOut:
-    profile = profiles.get(conn, profile_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found.")
+    profile = confirmed_profile(conn, profile_id)
     try:
         target = load_target(conn, profile_id, body.job_id, body.company_id)
     except TargetNotFound as exc:
@@ -45,7 +43,8 @@ async def create(profile_id: str, body: CoverLetterRequest, conn: sqlite3.Connec
             profile=profile.profile, raw_text=profiles.get_raw_text(conn, profile_id) or "",
             portfolio=profile.portfolio, target=target, research=found or CompanyResearch(), site_text=site_text,
             cv=cv, match_reasons=outreach_repo.match_reasons(conn, profile_id, target.job_id),
-            to_name=body.to_name, siwes=profile.preferences.siwes,
+            to_name=body.to_name, siwes=profile.preferences.siwes, journey=profile.preferences.journey,
+            voice=profile.preferences.voice_sample,
         )
     except llm.LLMRateLimited as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -54,6 +53,7 @@ async def create(profile_id: str, body: CoverLetterRequest, conn: sqlite3.Connec
     pages = documents.page_count(render_pdf(letter))
     if pages > 1:
         report.warnings.append(f"The letter runs to {pages} pages; the rules allow one. Shorten it.")
+    audit.record(conn, profile_id, "Wrote a cover letter", target.company or target.label)
     return repository.create(conn, profile_id=profile_id, job_id=target.job_id, company_id=target.company_id,
                              purpose=target.purpose, letter=letter, report=report)
 

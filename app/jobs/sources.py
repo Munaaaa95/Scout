@@ -67,6 +67,36 @@ def _text(item: etree._Element, tag: str) -> str | None:
     return _clean(item.findtext(tag))
 
 
+def himalayas_jobs(data: dict, country: str, now: datetime) -> list[Job]:
+    """Remote jobs from Himalayas' search API that people in `country` can take and that haven't expired.
+
+    Its terms (himalayas.app/terms#api): link to the applicationLink it gives, and name Himalayas as the source.
+    """
+    jobs = []
+    for j in data.get("jobs") or []:
+        places = j.get("locationRestrictions") or []
+        link, title, expires = j.get("applicationLink"), j.get("title"), j.get("expiryDate")
+        if not (link and title) or (places and country not in places) or (expires and expires < now.timestamp()):
+            continue
+        low, high = j.get("minSalary"), j.get("maxSalary")
+        pay = " - ".join(f"{x:,.0f}" for x in dict.fromkeys([low, high]) if x)
+        jobs.append(Job(
+            source="himalayas",
+            external_id=j.get("guid") or link,
+            title=title,
+            url=link,
+            company=_clean(j.get("companyName")),
+            location=country if places else "Worldwide",
+            remote=True,
+            employment_type=j.get("employmentType"),
+            experience=", ".join(j.get("seniority") or []) or None,
+            salary=f"{j.get('currency') or ''} {pay} {j.get('salaryPeriod') or ''}".strip() if pay else None,
+            description=html_to_text(j.get("description")),
+            posted_at=datetime.fromtimestamp(j["pubDate"], timezone.utc).isoformat() if j.get("pubDate") else None,
+        ))
+    return jobs
+
+
 # ---------- sources ----------
 
 class Source:

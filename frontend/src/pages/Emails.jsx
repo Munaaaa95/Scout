@@ -50,6 +50,57 @@ export default function Emails() {
   );
 }
 
+const LABELS = {
+  interested: "Interested", question: "They asked a question", not_now: "Not right now", wrong_person: "Wrong person",
+  not_interested: "Not interested", unsubscribe: "Asked you to stop", out_of_office: "Out of office", other: "Reply",
+};
+
+function History({ email: o, reload }) {
+  const { run, read, refresh, confirm } = useScout();
+  const [h, setH] = useState(null);
+  const [text, setText] = useState("");
+  const load = async () => { const r = await read(`/outreach/${o.id}/history`); if (r) setH(r); };
+  useEffect(() => { load(); }, [o.id, o.updated_at]);
+  if (!h) return null;
+  const followUp = () => run("follow-up", async () => {
+    const f = await api(`/outreach/${o.id}/follow-up`, { method: "POST" });
+    await reload(); await refresh(); go(`emails/${f.id}`);
+  }, "Follow-up drafted. Read it before you approve it.");
+  const reply = () => run("reply", async () => {
+    await api(`/outreach/${o.id}/reply`, { method: "POST", json: { text } });
+    setText(""); await load(); await refresh();
+  }, "Reply recorded.");
+  const bounced = async () => {
+    if (await confirm("Did this email bounce?", `Scout will never write to ${o.to} again, and will pause all sending until you turn it back on.`, "Yes, it bounced"))
+      run("bounce", async () => { await api(`/outreach/${o.id}/bounced`, { method: "POST" }); await refresh(); }, "Recorded. Sending is paused.");
+  };
+  return (
+    <>
+      {o.status === "sent" && (
+        <section className="panel">
+          <h3>Did they reply?</h3>
+          <p className="muted">Scout can't read your inbox. Paste the reply and it explains it and suggests an answer for you to send.</p>
+          <textarea rows={4} aria-label="Reply you received" maxLength={20000} value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="row">
+            <TaskButton task="reply" className="primary" busyLabel="Reading…" disabled={text.trim().length < 2} onClick={reply}>Read this reply</TaskButton>
+            <TaskButton task="follow-up" busyLabel="Writing…" disabled={Boolean(h.follow_up_blocked)} onClick={followUp}>Draft a follow-up</TaskButton>
+            <button type="button" className="quiet" onClick={bounced}>It bounced</button>
+          </div>
+          {h.follow_up_blocked && <p className="muted">{h.follow_up_blocked}</p>}
+          {h.replies.map((r) => (
+            <Note key={r.received_at}><strong>{LABELS[r.label]}</strong> {r.summary}
+              {r.answer && <><p className="answer">{r.answer}</p><button type="button" onClick={() => run("copy", () => navigator.clipboard.writeText(r.answer), "Copied.")}>Copy answer</button></>}</Note>
+          ))}
+        </section>
+      )}
+      {h.versions.length > 0 && (
+        <details><summary>Earlier versions ({h.versions.length})</summary>
+          {h.versions.map((v, i) => <div key={i}><p className="muted">Replaced {when(v.replaced_at)}</p><p><strong>{v.subject}</strong></p><p className="prose">{v.body}</p></div>)}</details>
+      )}
+    </>
+  );
+}
+
 function Editor({ email: o, reload }) {
   const { run, refresh, confirm, busy } = useScout();
   const [to, setTo] = useState(o.to || "");
@@ -98,6 +149,9 @@ function Editor({ email: o, reload }) {
           <input type="email" value={to} placeholder="recipient@company.com" onChange={(e) => setTo(e.target.value)} /></label>
         <label className="field"><span className="label">Subject</span>
           <input value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
+        {editable && o.report.subject_options.filter((s) => s !== subject).length > 0 && (
+          <div className="options"><span className="muted">Or use</span>{o.report.subject_options.filter((s) => s !== subject).map((s) => <button key={s} type="button" onClick={() => setSubject(s)}>{s}</button>)}</div>
+        )}
         <label className="field"><span className="label">Message</span>
           <textarea rows={16} value={body} onChange={(e) => setBody(e.target.value)} /></label>
       </fieldset>
@@ -126,6 +180,7 @@ function Editor({ email: o, reload }) {
           <button type="button" disabled={working} onClick={discard}>Discard</button>
         </div>
       )}
+      <History email={o} reload={reload} />
       <Removed items={o.report.removed} />
       <details>
         <summary>Company research ({o.research.facts.length})</summary>

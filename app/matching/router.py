@@ -3,7 +3,7 @@ import sqlite3
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from app import llm
-from app.deps import get_conn
+from app.deps import confirmed_profile, get_conn
 from app.matching import repository, service
 from app.matching.models import MatchOut, MatchRequest, MatchRunResult
 from app.profile import repository as profiles
@@ -24,7 +24,7 @@ async def run(
     request: MatchRequest = Body(default_factory=MatchRequest),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> MatchRunResult:
-    profile = _profile(conn, profile_id)
+    profile = confirmed_profile(conn, profile_id)
     try:
         return await service.run_matching(conn, profile, request)
     except llm.LLMRateLimited as exc:

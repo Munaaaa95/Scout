@@ -134,6 +134,7 @@ def test_render_docx():
 def test_tailoring_api(client, pdf_bytes, monkeypatch):
     from app.jobs import repository as jobs_repo
     pid = client.post("/profiles", content=pdf_bytes, headers={"Content-Type": "application/pdf"}).json()["id"]
+    client.post(f"/profiles/{pid}/confirm")
     jobs_repo.upsert_many(client.app.state.db, [Job(source="myjobmag", external_id="1", title="Python Engineer",
                                                     url="https://x/1", company="Canonical", description="Python")])
     job_id = jobs_repo.search(client.app.state.db)[0].id

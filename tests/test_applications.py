@@ -172,6 +172,8 @@ def test_company_search_keeps_grounded_statements(monkeypatch):
 @pytest.fixture
 def app_client(client, pdf_bytes, monkeypatch):
     pid = client.post("/profiles", content=pdf_bytes, headers={"Content-Type": "application/pdf"}).json()["id"]
+    client.post(f"/profiles/{pid}/confirm")
+    monkeypatch.setattr(queue, "auto_hold", lambda conn: None)
     async def no_site(url):
         return [], "skipped in tests"
     async def no_search(prompt):
@@ -231,7 +233,7 @@ def test_upload_researches_and_drafts_each_company(app_client):
 
 def test_auto_send_sends_only_emails_that_pass(app_client, monkeypatch):
     client, pid, log = app_client
-    assert client.get("/settings").json() == {"auto_send": False}
+    assert client.get("/settings").json()["auto_send"] is False
     client.put("/settings", json={"auto_send": True})
     res = client.post(f"/profiles/{pid}/company-lists?purpose=job", content=CSV, headers={"Content-Type": "text/csv"})
     wait_for_list(client, res.json()["id"])

@@ -68,6 +68,22 @@ def find_recipients(text: str) -> list[str]:
     return sorted(found, key=lambda a: not PREFERRED_LOCALPARTS.search(a.split("@")[0]))
 
 
+GENERAL_LOCALPARTS = re.compile(r"^(info|contact|hello|enquir|inquir|office|admin|support)", re.I)
+
+
+def site_contacts(docs: list[SourceDoc]) -> list[CompanyFact]:
+    """Hiring or general addresses at the company's own domain, printed on its own pages. Named people are left out."""
+    found: dict[str, CompanyFact] = {}
+    for d in docs:
+        host = (urlparse(d.url).hostname or "").lower().removeprefix("www.")
+        for address in find_recipients(d.text):
+            local, domain = address.split("@")
+            ours = host and (domain == host or host.endswith("." + domain))
+            if ours and (PREFERRED_LOCALPARTS.search(local) or GENERAL_LOCALPARTS.match(local)):
+                found.setdefault(address, CompanyFact(text=address, source_url=d.url))
+    return sorted(found.values(), key=lambda c: not PREFERRED_LOCALPARTS.search(c.text.split("@")[0]))
+
+
 CV_REQUEST = re.compile(
     r"\b(send|submit|forward|e-?mail|mail)\b[^.\n]{0,80}\b(cv|cvs|resume|résumé|curriculum vitae|application)s?\b"
     r"|\b(cv|cvs|resume|résumé|curriculum vitae|applications?)\b[^.\n]{0,80}\b(to|via|at)\s+\S+@", re.I)
@@ -167,6 +183,7 @@ async def research(
     if company_url:
         docs, result.site_error = await read_site(company_url)
         result.pages_read = [d.url for d in docs]
+        result.contacts = site_contacts(docs)
     if not docs:
         if target.company and (target.kind == "company" or company_url):
             try:

@@ -14,6 +14,7 @@ AI-powered job finder and applier. Scout reads your CV, finds roles that fit, ta
 | 6. Cover letters, LaTeX-format CVs (PDF / LaTeX / DOCX, up to two pages) | ✅ Done |
 | 7. Company lists (CSV / Excel), unsolicited job / internship / SIWES emails, auto-send | ✅ Done |
 | 8. Application tracker dashboard | ✅ Done |
+| 9. AI job-market search, adding jobs by link or text, follow-ups, reply help, pause switch, activity history, export and delete | ✅ Done |
 
 ## Setup
 
@@ -40,7 +41,7 @@ Web app: http://localhost:8000/ (upload your CV, preferences, jobs and matches, 
 
 Interactive API docs: http://127.0.0.1:8000/docs
 
-Upload a CV (the file is the raw request body; PDF or DOCX, detected from its contents):
+Upload a CV (the file is the raw request body; PDF, DOCX or plain text, detected from its contents):
 
 ```bash
 curl -X POST http://127.0.0.1:8000/profiles --data-binary @cv.pdf -H "Content-Type: application/pdf"
@@ -53,7 +54,13 @@ curl -X POST http://127.0.0.1:8000/profiles --data-binary @cv.pdf -H "Content-Ty
 | POST | `/profiles` | Upload a CV; returns the extracted profile |
 | GET | `/profiles/{id}` | Fetch a profile |
 | PUT | `/profiles/{id}/profile` | Correct the extracted profile |
-| PUT | `/profiles/{id}/preferences` | Set target roles, locations, remote, salary |
+| POST | `/profiles/{id}/confirm` | Confirm the details are right. Searching, matching and writing need this; editing the details clears it |
+| PUT | `/profiles/{id}/preferences` | Set roles, locations, job types, salary, availability, your story and a writing sample |
+| GET | `/profiles/{id}/export`, `/profiles/{id}/activity` | Download everything about a profile; see what Scout did |
+| DELETE | `/profiles/{id}` | Delete a profile and everything made from it (the do-not-contact list is kept) |
+| POST / GET | `/profiles/{id}/discovery` | Search the job market in the background; see progress and results |
+| POST | `/profiles/{id}/jobs` | Add a job by link (`url`) or pasted `text` |
+| PUT | `/profiles/{id}/jobs/{job_id}/decision` | `saved`, `hidden`, or null to undo |
 | POST | `/jobs/refresh` | Pull the latest jobs from every configured source |
 | GET | `/jobs` | Search stored jobs (`q`, `location`, `remote`, `source`), newest first |
 | GET | `/jobs/{id}` | One job |
@@ -75,7 +82,7 @@ curl -X POST http://127.0.0.1:8000/profiles --data-binary @cv.pdf -H "Content-Ty
 | GET | `/profiles/{id}/company-lists`, `/company-lists/{id}` | Upload progress, company by company; `POST /company-lists/{id}/retry` retries failures |
 | GET | `/profiles/{id}/tracker` | Every application and its stage |
 | PUT | `/profiles/{id}/tracker/{job-12 or company-3}` | Record the outcome: applied, replied, interview, offer, rejected, no_response, withdrawn |
-| GET / PUT | `/settings` | Auto-send on or off |
+| GET / PUT | `/settings` | `auto_send`, and `paused` to stop all sending; only the ones you give change |
 | GET | `/status` | Gemini, Gmail, auto-send, sends today, jobs stored, review queue size |
 | GET | `/profiles` | All profiles |
 | GET | `/profiles/{id}/outreach` | Your emails, newest first (`status=draft` is the review queue) |
@@ -85,6 +92,10 @@ curl -X POST http://127.0.0.1:8000/profiles --data-binary @cv.pdf -H "Content-Ty
 | POST | `/outreach/{id}/gmail-draft` | Put it in your Gmail Drafts to look at it there |
 | POST | `/outreach/{id}/send` | Send an approved email (`{"confirm": true}`) |
 | POST | `/outreach/{id}/discard` | Drop it |
+| POST | `/outreach/{id}/follow-up` | Draft a follow-up to a sent email |
+| POST | `/outreach/{id}/reply` | Paste a reply (`text`): what it means and a suggested answer, never sent for you |
+| POST | `/outreach/{id}/bounced` | It bounced: block the address and pause all sending |
+| GET | `/outreach/{id}/history` | Earlier versions, replies and follow-ups |
 | GET / POST | `/do-not-contact` | List, or add an address or `@domain` Scout must never email (after a no, a removal request or a bounce) |
 | DELETE | `/do-not-contact/{address}` | Take it off the list |
 
@@ -98,6 +109,8 @@ app/
   llm.py          Gemini client + structured-output helper
   profile/        CV parsing, extraction, storage, routes
   jobs/           job sources (feeds + ATS APIs), storage, search, routes
+  discovery/      job-market search, adding single jobs, routes
+  audit.py        activity history
   matching/       shortlist (filters, keywords, embeddings), Gemini scoring, routes
   tailoring/      CV tailoring, fact-checking, DOCX rendering, routes
   portfolio/      GitHub + website reading, project extraction, routes
@@ -142,6 +155,23 @@ If auto-send can't send because the daily cap is reached or Gmail isn't connecte
 **Do-not-contact list:** addresses, or whole domains written `@company.com`, that Scout must never email. Add someone when they say no, ask not to be contacted, or an email to them bounces. Drafts to them can't be approved or sent, and uploaded rows for them are skipped.
 
 If you put an email in Gmail Drafts and then send or delete it in Gmail, Scout won't resend it: it asks you to check your Sent folder first. Scout can't read your inbox (compose permission only), so add bounces and "please stop" replies to the do-not-contact list yourself.
+
+**Pausing:** Settings has a switch that stops every send at once. Reporting a bounce turns it on. Auto-send only sends on weekdays from 9:00 to 17:00 (this computer's time), 5 to 20 minutes apart.
+
+**After sending:** paste a reply and Scout says what it means and suggests an answer to copy. Seven days after an email with no recorded outcome you can draft a follow-up, at most two, each adding a new fact and each needing your approval. A reply or any outcome other than "applied" stops them. A request to stop adds the address to the do-not-contact list.
+
+**Addresses from the web:** if there's no address in the posting, Scout uses a hiring or general one printed on the company's own site at its own domain (never a named person's). Those emails, and ones to addresses found by web search, are never auto-sent.
+
+## Searching the job market
+
+"Search the job market" (Overview, Find jobs and Applications) uses your first three roles, your places and job types, and:
+
+1. pulls the Nigerian job boards and company boards;
+2. searches Himalayas for remote jobs open to people in Nigeria;
+3. asks Gemini to search Google for openings, and for employers worth contacting. Only statements Google ties to a page count, and a result is dropped unless its company and title are in that statement. Openings whose page is gone are dropped too. Employers with no opening are listed as "Suggested by Scout"; nothing is drafted until you ask;
+4. scores what it found.
+
+Step 3 needs a Gemini key whose plan includes Google Search. Without it, Scout says so and the rest still runs. LinkedIn and Jobberman aren't searched, because they don't allow it; paste a posting from them under "Found a job yourself?".
 
 ## Company lists
 
@@ -191,6 +221,8 @@ CVs and emails follow `app/prompts/cv_rules.md` and `app/prompts/email_rules.md`
 | MyJobMag | Public aggregate RSS feed | Latest ~100 Nigerian jobs, structured fields |
 | HotNigerianJobs | Public RSS feed | ~600 posts; one post can list several roles. Site signals reference-only use: we keep only the feed text and always link back |
 | Greenhouse / Lever / Ashby | Public job-board APIs | `SCOUT_COMPANY_BOARDS`; default Moniepoint, LemFi, Canonical (hires remotely worldwide) |
+| Himalayas | Public search API | Remote jobs open to Nigeria. Its terms require linking to its own page and naming it as the source |
+| Google Search | Through Gemini | Needs a plan that includes it |
 | Jobberman | Not used | Its robots.txt disallows automated access to job pages and its API |
 
 ## Principles

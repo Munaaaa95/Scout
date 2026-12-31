@@ -52,6 +52,7 @@ class CompanyResearch(BaseModel):
     about: str | None = None
     facts: list[CompanyFact] = []
     recipients_found: list[str] = []  # addresses printed in the job posting
+    contacts: list[CompanyFact] = []  # general addresses printed on the company's own site (text), and the page
     searched: bool = False  # facts came from a Google search (Gemini grounding), not the website
 
 
@@ -64,6 +65,7 @@ class EmailReport(BaseModel):
     removed: list[RemovedSentence] = []  # sentences the fact-check took out
     notes: list[str] = []  # the writer's own notes
     warnings: list[str] = []  # things to sort out before sending
+    subject_options: list[str] = []  # other subjects you could use
     hold_reasons: list[str] = []  # why auto-send must leave this for you to review
 
 
@@ -97,6 +99,7 @@ class OutreachOut(BaseModel):
     updated_at: str
     approved_at: str | None
     sent_at: str | None
+    follow_up_of: str | None = None
 
 
 # ---------- requests ----------

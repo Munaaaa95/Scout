@@ -4,8 +4,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
-from app import llm
-from app.deps import get_conn
+from app import audit, llm
+from app.deps import confirmed_profile, get_conn
 from app.jobs import repository as jobs
 from app.profile import repository as profiles
 from app.tailoring import repository
@@ -21,9 +21,7 @@ router = APIRouter(tags=["tailoring"])
     summary="Tailor the CV to a job; every change is fact-checked against the original",
 )
 async def create(profile_id: str, body: TailorRequest, conn: sqlite3.Connection = Depends(get_conn)) -> TailoredOut:
-    profile = profiles.get(conn, profile_id)
-    if not profile:
-        raise HTTPException(404, "Profile not found.")
+    profile = confirmed_profile(conn, profile_id)
     job = jobs.get(conn, body.job_id)
     if not job:
         raise HTTPException(404, "Job not found.")
@@ -36,6 +34,7 @@ async def create(profile_id: str, body: TailorRequest, conn: sqlite3.Connection 
     except llm.LLMError as exc:
         # Includes a failed fact-check: Scout never returns a CV it couldn't verify.
         raise HTTPException(502, str(exc)) from exc
+    audit.record(conn, profile_id, "Tailored a CV", f"{job.title} at {job.company or 'unknown company'}")
     return repository.create(conn, profile_id, job.id, cv, report)
 
 

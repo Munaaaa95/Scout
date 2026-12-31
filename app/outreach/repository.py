@@ -28,7 +28,7 @@ def _row_to_out(row: sqlite3.Row) -> OutreachOut:
         report=EmailReport.model_validate_json(row["report"]),
         gmail_draft_id=row["gmail_draft_id"], gmail_message_id=row["gmail_message_id"], error=row["error"],
         created_at=row["created_at"], updated_at=row["updated_at"],
-        approved_at=row["approved_at"], sent_at=row["sent_at"],
+        approved_at=row["approved_at"], sent_at=row["sent_at"], follow_up_of=row["follow_up_of"],
     )
 
 
@@ -36,15 +36,16 @@ def create(
     conn: sqlite3.Connection, *, profile_id: str, job_id: int | None, company_id: int | None, purpose: str,
     tailored_cv_id: str | None, cover_letter_id: str | None, to: str | None, to_source: str | None,
     subject: str, body: str, research: CompanyResearch, report: EmailReport,
+    follow_up_of: str | None = None,
 ) -> OutreachOut:
     oid, created = str(uuid.uuid4()), now()
     with conn:
         conn.execute(
             "INSERT INTO outreach (id, profile_id, job_id, company_id, purpose, tailored_cv_id, cover_letter_id,"
-            " to_email, to_source, subject, body, research, report, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
+            " to_email, to_source, subject, body, research, report, status, created_at, updated_at, follow_up_of)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)",
             (oid, profile_id, job_id, company_id, purpose, tailored_cv_id, cover_letter_id, to, to_source,
-             subject, body, research.model_dump_json(), report.model_dump_json(), created, created),
+             subject, body, research.model_dump_json(), report.model_dump_json(), created, created, follow_up_of),
         )
     return get(conn, oid)
 
@@ -67,6 +68,8 @@ def update(conn: sqlite3.Connection, outreach_id: str, **fields) -> OutreachOut 
     fields["updated_at"] = now()
     sets = ", ".join(f"{k} = ?" for k in fields)
     with conn:
+        if "subject" in fields or "body" in fields:  # keep the wording being replaced
+            conn.execute("INSERT INTO outreach_versions SELECT id, subject, body, ? FROM outreach WHERE id = ?", (now(), outreach_id))
         conn.execute(f"UPDATE outreach SET {sets} WHERE id = ?", (*fields.values(), outreach_id))
     return get(conn, outreach_id)
 
@@ -80,6 +83,26 @@ def transition(conn: sqlite3.Connection, outreach_id: str, from_status: str, to_
             f"UPDATE outreach SET {sets} WHERE id = ? AND status = ?", (*fields.values(), outreach_id, from_status)
         )
     return cur.rowcount == 1
+
+
+def versions(conn: sqlite3.Connection, outreach_id: str) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT subject, body, replaced_at FROM outreach_versions WHERE outreach_id = ? ORDER BY replaced_at DESC", (outreach_id,))]
+
+
+def follow_ups(conn: sqlite3.Connection, first_id: str) -> list[OutreachOut]:
+    return [_row_to_out(r) for r in conn.execute(
+        f"{_SELECT} WHERE o.follow_up_of = ? AND o.status != 'discarded' ORDER BY o.created_at", (first_id,))]
+
+
+def save_reply(conn: sqlite3.Connection, outreach_id: str, text: str, label: str, summary: str, answer: str | None, at: str) -> None:
+    with conn:
+        conn.execute("INSERT INTO replies VALUES (?, ?, ?, ?, ?, ?)", (outreach_id, text, label, summary, answer, at))
+
+
+def replies(conn: sqlite3.Connection, outreach_id: str) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT label, summary, answer, received_at FROM replies WHERE outreach_id = ? ORDER BY received_at DESC", (outreach_id,))]
 
 
 def recover_interrupted(conn: sqlite3.Connection, message: str) -> int:
@@ -107,6 +130,8 @@ def sent_in_last_day(conn: sqlite3.Connection) -> int:
 
 def already_sent(conn: sqlite3.Connection, o: OutreachOut) -> bool:
     """Has this address already had an email about this job, or (no posting) about this request?"""
+    if o.follow_up_of:
+        return False  # after_sending limits follow-ups
     if o.job_id is not None:
         where, params = "job_id = ?", [o.job_id]
     else:

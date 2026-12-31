@@ -52,6 +52,8 @@ class TrackerRow(BaseModel):
     stage_label: str
     finished: bool
     updated_at: str | None = None
+    follow_up_due: bool = False
+    saved: bool = False
 
 
 class Tracker(BaseModel):
@@ -90,6 +92,9 @@ def build(conn: sqlite3.Connection, profile_id: str) -> Tracker:
     matches = {f"job-{r['job_id']}": r for r in conn.execute("SELECT * FROM matches WHERE profile_id = ?", (profile_id,))}
 
     job_keys = {k for k, m in matches.items() if m["score"] >= MIN_MATCH}
+    decided = {f"job-{r['job_id']}": r["decision"] for r in conn.execute(
+        "SELECT * FROM job_decisions WHERE profile_id = ?", (profile_id,))}
+    job_keys = {k for k in job_keys if decided.get(k) != "hidden"} | {k for k, d in decided.items() if d == "saved"}
     job_keys |= {k for k in [*emails, *cvs, *letters, *outcomes] if k.startswith("job-")}
     rows: list[TrackerRow] = []
     for key in job_keys:
@@ -106,11 +111,24 @@ def build(conn: sqlite3.Connection, profile_id: str) -> Tracker:
         rows.append(_row(key, "company", c["name"], c["role"], c["purpose"], "your list", c["website"],
                          emails.get(key), None, letters.get(key), outcomes.get(key), None,
                          c["status"], c["error"], c["created_at"]))
+    due = _follow_ups_due(conn, profile_id)
+    for r in rows:
+        r.saved = decided.get(r.target) == "saved"
+        r.follow_up_due = r.outreach_id in due
     rows.sort(key=lambda r: r.updated_at or "", reverse=True)
     counts: dict[str, int] = {}
     for r in rows:
         counts[r.stage] = counts.get(r.stage, 0) + 1
     return Tracker(counts=counts, finished=sum(r.finished for r in rows), rows=rows)
+
+
+def _follow_ups_due(conn, profile_id: str) -> set[str]:
+    """Sent emails (the latest per application) that may be followed up now."""
+    from app.outreach import repository as outreach
+    from app.outreach.after_sending import why_not
+
+    sent = [r for r in _latest_email(conn, profile_id).values() if r["status"] == "sent"]
+    return {r["id"] for r in sent if why_not(conn, outreach.get(conn, r["id"])) is None}
 
 
 def _row(key, kind, company, title, purpose, source, url, email, cv_id, letter_id, outcome, match,

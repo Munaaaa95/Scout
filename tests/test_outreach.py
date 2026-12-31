@@ -204,6 +204,7 @@ def test_sensitive_and_contractions():
 def setup(client, pdf_bytes, monkeypatch):
     """A profile, jobs, stubbed Gemini and Gmail. Returns (client, pid, job ids, gmail log)."""
     pid = client.post("/profiles", content=pdf_bytes, headers={"Content-Type": "application/pdf"}).json()["id"]
+    client.post(f"/profiles/{pid}/confirm")
     conn = client.app.state.db
     jobs_repo.upsert_many(conn, [
         Job(source="myjobmag", external_id="a", title="Python Developer", url="https://myjobmag.com/a",

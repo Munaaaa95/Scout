@@ -1,0 +1,31 @@
+import { useState } from "react";
+import { go } from "./App.jsx";
+import { api } from "./api.js";
+import { useScout } from "./context.js";
+import { TaskButton } from "./ui.jsx";
+
+export default function AddJob() {
+  const { profile, run, refresh } = useScout();
+  const [value, setValue] = useState("");
+  const link = /^(https?:\/\/|www\.)\S+$/i.test(value.trim());
+  const add = (e) => {
+    e.preventDefault();
+    run("add-job", async () => {
+      await api(`/profiles/${profile.id}/jobs`, { method: "POST", json: link ? { url: value.trim() } : { text: value } });
+      setValue("");
+      await refresh();
+      go("applications");
+    }, "Job added to your applications.");
+  };
+  return (
+    <details className="panel add-job">
+      <summary>Found a job yourself? Add it</summary>
+      <form onSubmit={add}>
+        <label className="field"><span className="label">Link to the posting, or its full text</span>
+          <textarea rows={4} required value={value} onChange={(e) => setValue(e.target.value)} />
+          <span className="hint">LinkedIn and some job boards block links. If so, paste the text.</span></label>
+        <TaskButton task="add-job" type="submit" className="primary start" busyLabel="Reading it…" disabled={!value.trim() || !profile.confirmed_at}>Add job</TaskButton>
+      </form>
+    </details>
+  );
+}

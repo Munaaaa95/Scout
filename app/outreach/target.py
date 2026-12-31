@@ -14,7 +14,7 @@ from app.jobs.models import JobOut
 Purpose = Literal["job", "internship", "siwes"]
 PURPOSES = ("job", "internship", "siwes")
 
-SOURCE_NAMES = {"myjobmag": "MyJobMag", "hotnigerianjobs": "HotNigerianJobs"}
+SOURCE_NAMES = {"myjobmag": "MyJobMag", "hotnigerianjobs": "HotNigerianJobs", "himalayas": "Himalayas"}
 
 
 @dataclass
@@ -47,7 +47,7 @@ class Target:
     @property
     def found_on(self) -> str | None:
         """Where the candidate found the posting, for a cover letter's opening."""
-        if self.kind != "job" or not self.source:
+        if self.kind != "job" or not self.source or self.source in ("web search", "added by you"):
             return None
         if self.source in SOURCE_NAMES:
             return SOURCE_NAMES[self.source]

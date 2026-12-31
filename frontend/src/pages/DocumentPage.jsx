@@ -41,6 +41,13 @@ function Cv({ doc: { cv, report } }) {
         {cv.projects.length > 0 && <><h3>Projects</h3><ul>{cv.projects.map((p, i) => <li key={i}><strong>{p.name}</strong> {p.description}</li>)}</ul></>}
       </article>
       <p className="muted">This shows the main sections. Download it to see the full layout.</p>
+      {report.keywords_covered?.length + report.keywords_missing?.length > 0 && (
+        <section className="panel">
+          <h2>Keywords from the posting</h2>
+          {report.keywords_covered.length > 0 && <p><strong>On your CV:</strong> {report.keywords_covered.join(", ")}</p>}
+          {report.keywords_missing.length > 0 && <p><strong>Not on your CV:</strong> {report.keywords_missing.join(", ")}. <span className="muted">Scout doesn't add these. If you do have one, <a href="#/profile">add it to your details</a> and tailor again.</span></p>}
+        </section>
+      )}
       {report.corrections.length > 0 && (
         <details open><summary>{report.corrections.length} fact-check corrections</summary>
           <ul>{report.corrections.map((c, i) => <li key={i}><strong>{c.section}</strong>: <q>{c.rejected}</q> {c.reason} <span className="muted">{c.action}</span></li>)}</ul></details>

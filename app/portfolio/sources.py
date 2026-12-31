@@ -156,7 +156,7 @@ async def _get_page(client: httpx2.AsyncClient, url: str) -> tuple[str, str, lis
     return final, text, links
 
 
-PROJECT_HINT = re.compile(r"project|work|portfolio|case|about|resume|cv", re.I)
+PROJECT_HINT = re.compile(r"project|work|portfolio|case|about|resume|cv|career|contact|join", re.I)
 
 
 async def fetch_site(

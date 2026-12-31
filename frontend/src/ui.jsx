@@ -49,6 +49,13 @@ export const Badge = ({ tone = "outline", children }) => <span className={`badge
 export const External = ({ href, children }) =>
   isWeb(href) ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : null;
 
+// Openings that mention placements or internships.
+export const StudentBadge = ({ job }) => {
+  const text = `${job.title} ${job.description}`;
+  if (/\bsiwes\b|industrial (training|attachment)/i.test(text)) return <Badge tone="light">Mentions SIWES</Badge>;
+  return /\bintern(ship)?s?\b/i.test(job.title) ? <Badge tone="light">Internship</Badge> : null;
+};
+
 const STAGE_TONE = {
   found: "outline", matched: "outline", started: "light", email_drafted: "light", email_approved: "mid",
   email_sent: "dark", applied: "dark", replied: "dark", interview: "dark", offer: "dark",

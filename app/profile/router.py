@@ -2,11 +2,13 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import llm
+from app import audit, llm
 from app.deps import get_conn
 from app.config import get_settings
+from app.profile import data as profile_data
 from app.profile import repository
 from app.profile.extractor import structure_cv
 from app.profile.models import CVProfile, Preferences, ProfileOut
@@ -54,7 +56,9 @@ async def upload_cv(request: Request, conn: sqlite3.Connection = Depends(get_con
     except llm.LLMError as exc:
         raise HTTPException(502, str(exc)) from exc
 
-    return repository.create(conn, source_type=source_type, raw_text=text, profile=profile)
+    created = repository.create(conn, source_type=source_type, raw_text=text, profile=profile)
+    audit.record(conn, created.id, "Added a CV", created.profile.full_name)
+    return created
 
 
 class ProfileSummary(BaseModel):
@@ -83,6 +87,43 @@ def put_profile(profile_id: str, body: CVProfile, conn: sqlite3.Connection = Dep
     if not updated:
         raise HTTPException(404, "Profile not found.")
     return updated
+
+
+@router.post("/{profile_id}/confirm", response_model=ProfileOut, summary="Confirm the details are right, so Scout may use them")
+def confirm(profile_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> ProfileOut:
+    updated = repository.confirm(conn, profile_id)
+    if not updated:
+        raise HTTPException(404, "Profile not found.")
+    audit.record(conn, profile_id, "Confirmed CV details")
+    return updated
+
+
+@router.get("/{profile_id}/activity", summary="What Scout did and what you approved, newest first")
+def activity(profile_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+    return audit.recent(conn, profile_id)
+
+
+@router.get("/{profile_id}/export", summary="Everything Scout holds about this profile, as JSON")
+def export(profile_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> JSONResponse:
+    if not repository.get(conn, profile_id):
+        raise HTTPException(404, "Profile not found.")
+    return JSONResponse(profile_data.export(conn, profile_id),
+                        headers={"Content-Disposition": 'attachment; filename="scout-data.json"'})
+
+
+@router.delete("/{profile_id}", status_code=204, summary="Delete this profile and everything made from it")
+async def delete(profile_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> None:
+    from app.companies import service as lists
+    from app.discovery import service as discovery
+
+    if not repository.get(conn, profile_id):
+        raise HTTPException(404, "Profile not found.")
+    list_ids = [r["id"] for r in conn.execute("SELECT id FROM company_lists WHERE profile_id = ?", (profile_id,))]
+    sending = conn.execute("SELECT 1 FROM outreach WHERE profile_id = ? AND status = 'sending'", (profile_id,)).fetchone()
+    if sending or discovery.is_running(profile_id) or any(lists.is_running(i) for i in list_ids):
+        raise HTTPException(409, "Scout is still working on this profile. Wait for it to finish, then delete it.")
+    profile_data.delete(conn, profile_id)
+    audit.record(conn, None, "Deleted a profile")
 
 
 @router.put("/{profile_id}/preferences", response_model=ProfileOut, summary="Set job preferences")

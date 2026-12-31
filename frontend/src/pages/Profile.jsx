@@ -2,21 +2,23 @@ import { useState } from "react";
 import { go } from "../App.jsx";
 import { api, plural, splitList } from "../api.js";
 import { useScout } from "../context.js";
-import { Empty, External, Field, Page, TaskButton } from "../ui.jsx";
+import { Empty, External, Field, Note, Page, TaskButton } from "../ui.jsx";
+import { JOB_TYPES } from "../SearchPanel.jsx";
 import UploadCv from "../UploadCv.jsx";
 
-const TABS = { details: "CV details", preferences: "Preferences", portfolio: "Portfolio" };
+const TABS = { details: "CV details", preferences: "What you want and your story", portfolio: "Portfolio" };
 
 export default function Profile() {
   const { profile, route } = useScout();
   const [replacing, setReplacing] = useState(false);
-  if (!profile) return <Page title="Profile" intro="Add your CV to get started."><UploadCv /></Page>;
+  if (!profile) return <Page title="Your CV and details" intro="Upload your CV and Scout fills in the rest for you to check."><UploadCv /></Page>;
   const tab = TABS[route[1]] ? route[1] : "details";
   const Tab = { details: Details, preferences: Preferences, portfolio: Portfolio }[tab];
   return (
-    <Page title="Profile" intro="Your CVs, letters and emails are built only from what's here."
-      actions={<button type="button" aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>Upload another CV</button>}>
+    <Page title="Your CV and details" intro="Your CVs, letters and emails are built only from what's here."
+      actions={<button type="button" aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>Upload a new CV</button>}>
       {replacing && <><p className="muted">This starts a separate profile with its own matches and applications. You can switch between them in the menu.</p><UploadCv /></>}
+      {!profile.confirmed_at && <Note strong><strong>Is everything here right?</strong> Correct anything Scout misread, then choose Save and confirm at the bottom of CV details. Scout won't search or write until you do.</Note>}
       <div className="tabs" role="group" aria-label="Profile section">
         {Object.entries(TABS).map(([k, label]) => <button key={k} type="button" aria-pressed={k === tab} onClick={() => go(`profile/${k}`)}>{label}</button>)}
       </div>
@@ -49,8 +51,9 @@ function Details() {
         education: cv.education.map(clean), projects: cv.projects.map(clean),
       };
       await api(`/profiles/${profile.id}/profile`, { method: "PUT", json });
+      await api(`/profiles/${profile.id}/confirm`, { method: "POST" });
       await refresh();
-    }, "Details saved.");
+    }, "Details saved and confirmed.");
   };
   return (
     <form onSubmit={save}>
@@ -70,8 +73,8 @@ function Details() {
       <section className="panel"><h2>Extras</h2><div className="form-grid">
         {area("certifications", "Certifications", "One per line.")}{text("languages", "Languages", { hint: "Separate with commas." })}
       </div></section>
-      <div className="row bar"><TaskButton task="save-cv" type="submit" className="primary" busyLabel="Saving…">Save details</TaskButton>
-        <span className="muted">Changing these means matches are scored again next time.</span></div>
+      <div className="row bar"><TaskButton task="save-cv" type="submit" className="primary" busyLabel="Saving…">{profile.confirmed_at ? "Save details" : "Save and confirm"}</TaskButton>
+        <span className="muted">Saving confirms these details are true.</span></div>
     </form>
   );
 }
@@ -105,7 +108,10 @@ function Preferences() {
   const [f, setF] = useState({
     target_roles: p.target_roles.join(", "), locations: p.locations.join(", "), remote: p.remote == null ? "" : String(p.remote),
     min_salary: p.min_salary ?? "", salary_currency: p.salary_currency || "NGN", notes: p.notes || "",
+    excluded_industries: p.excluded_industries.join(", "), availability: p.availability || "", work_authorization: p.work_authorization || "",
+    journey: p.journey || "", voice_sample: p.voice_sample || "",
   });
+  const [types, setTypes] = useState(p.job_types);
   const on = (key) => ({ value: f[key], onChange: (e) => setF({ ...f, [key]: e.target.value }) });
   const save = (e) => {
     e.preventDefault();
@@ -114,21 +120,33 @@ function Preferences() {
       await api(`/profiles/${profile.id}/preferences`, { method: "PUT", json: {
         ...p, target_roles: splitList(f.target_roles), locations: splitList(f.locations), remote: f.remote === "" ? null : f.remote === "true",
         min_salary: salary, salary_currency: salary == null ? null : f.salary_currency.trim() || null, notes: f.notes.trim() || null,
+        job_types: types, excluded_industries: splitList(f.excluded_industries), availability: f.availability.trim() || null,
+        work_authorization: f.work_authorization.trim() || null, journey: f.journey.trim() || null, voice_sample: f.voice_sample.trim() || null,
       } });
       await refresh();
-    }, "Preferences saved.");
+    }, "Saved.");
   };
   return (
-    <form className="panel" onSubmit={save}>
-      <div className="form-grid">
+    <form onSubmit={save}>
+      <section className="panel"><h2>What you want</h2><div className="form-grid">
         <Field wide label="Roles you want" hint="Separate with commas."><input placeholder="Backend Engineer, Python Developer" {...on("target_roles")} /></Field>
         <Field label="Locations" hint="Separate with commas."><input placeholder="Lagos, Abuja" {...on("locations")} /></Field>
         <Field label="Remote work"><select {...on("remote")}><option value="">No preference</option><option value="true">Yes, I'd like remote</option><option value="false">No remote jobs</option></select></Field>
         <Field label="Lowest salary (optional)"><input type="number" min="0" step="1" {...on("min_salary")} /></Field>
         <Field label="Currency"><input maxLength={10} {...on("salary_currency")} /></Field>
-        <Field wide label="Anything else" hint="For example, industries to avoid."><textarea rows={3} {...on("notes")} /></Field>
-      </div>
-      <TaskButton task="save-prefs" type="submit" className="primary" busyLabel="Saving…">Save preferences</TaskButton>
+        <fieldset className="wide"><legend className="label">Type of work</legend><div className="row">
+          {JOB_TYPES.map((t) => <label key={t} className="check"><input type="checkbox" checked={types.includes(t)} onChange={() => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t])} /> {t}</label>)}
+        </div></fieldset>
+        <Field label="Industries to avoid" hint="Separate with commas."><input {...on("excluded_industries")} /></Field>
+        <Field label="When you can start"><input maxLength={200} placeholder="June 2027" {...on("availability")} /></Field>
+        <Field label="Work authorization"><input maxLength={200} placeholder="Nigerian citizen" {...on("work_authorization")} /></Field>
+        <Field wide label="Anything else"><textarea rows={2} maxLength={2000} {...on("notes")} /></Field>
+      </div></section>
+      <section className="panel"><h2>Your story</h2><div className="form-grid">
+        <Field wide label="Your path so far" hint="What you focus on, how you got here and what you're proud of. Scout may use this as fact, so keep it true."><textarea rows={6} maxLength={4000} {...on("journey")} /></Field>
+        <Field wide label="Something you've written (optional)" hint="An email or a few paragraphs. Scout matches your tone and takes no facts from it."><textarea rows={5} maxLength={4000} {...on("voice_sample")} /></Field>
+      </div></section>
+      <div className="row bar"><TaskButton task="save-prefs" type="submit" className="primary" busyLabel="Saving…">Save</TaskButton></div>
     </form>
   );
 }

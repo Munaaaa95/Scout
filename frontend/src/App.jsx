@@ -12,8 +12,8 @@ import Settings from "./pages/Settings.jsx";
 import DocumentPage from "./pages/DocumentPage.jsx";
 
 const PAGES = {
-  overview: ["Overview", Overview], jobs: ["Jobs", Jobs], applications: ["Applications", Applications],
-  emails: ["Emails", Emails], companies: ["Companies", Companies], profile: ["Profile", Profile],
+  overview: ["Overview", Overview], profile: ["Your CV and details", Profile], jobs: ["Find jobs", Jobs],
+  applications: ["Applications", Applications], emails: ["Emails", Emails], companies: ["Companies", Companies],
   settings: ["Settings", Settings],
 };
 const NEEDS_PROFILE = ["jobs", "applications", "emails", "companies"];
@@ -27,6 +27,7 @@ export default function App() {
   const [profileId, setProfileId] = useState(null);
   const [profile, setProfile] = useState(null);
   const [tracker, setTracker] = useState(null);
+  const [discovery, setDiscovery] = useState(null);
   const [busy, setBusy] = useState({});
   const [results, setResults] = useState({}); // what the last job refresh and matching run found
   const [toast, setToast] = useState(null);
@@ -55,19 +56,21 @@ export default function App() {
       loadStatus(),
       id && api(`/profiles/${id}`).then((p) => { if (current.current === id) setProfile(p); }),
       id && api(`/profiles/${id}/tracker`).then((t) => { if (current.current === id) setTracker(t); }),
+      id && api(`/profiles/${id}/discovery`).then((d) => { if (current.current === id) setDiscovery(d); }),
     ]);
   }, [loadStatus]);
 
   const selectProfile = useCallback((id) => {
     current.current = id;
     localStorage.setItem("scout.profile", id);
-    setProfile(null); setTracker(null); setResults({}); setProfileId(id);
+    setProfile(null); setTracker(null); setDiscovery(null); setResults({}); setProfileId(id);
     return refresh();
   }, [refresh]);
 
   const loadProfiles = useCallback(async (selectId) => {
     const list = await api("/profiles");
     setProfiles(list);
+    if (!list.length) { current.current = null; setProfileId(null); setProfile(null); setTracker(null); setDiscovery(null); }
     const wanted = selectId || localStorage.getItem("scout.profile");
     const pick = list.find((p) => p.id === wanted) || list[0];
     if (pick) await selectProfile(pick.id);
@@ -87,6 +90,24 @@ export default function App() {
     const timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 8000);
     return () => clearInterval(timer);
   }, [listsRunning, refresh]);
+
+  // While Scout searches the job market, follow its progress; when it ends, load what it found.
+  const searching = discovery?.status === "running";
+  useEffect(() => {
+    if (!searching) return;
+    const id = current.current;
+    const timer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const d = await api(`/profiles/${id}/discovery`);
+        if (current.current !== id) return;
+        if (d.status === "running") return setDiscovery(d);
+        await refresh();
+        setToast(d.status === "done" ? { text: `Search finished. ${plural(d.result.matches, "job")} fit you.` } : { text: d.step, error: true });
+      } catch { /* Scout may be restarting; try again next time */ }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [searching, refresh]);
 
   // Run one named task at a time; report success or the error. Returns undefined if it failed.
   const run = useCallback(async (task, fn, done) => {
@@ -137,8 +158,8 @@ export default function App() {
   }), [run, refresh, loadProfiles]);
 
   const scout = {
-    status, profiles, profileId, profile, tracker, busy, results, route,
-    run, read, refresh, selectProfile, confirm, notify: (text) => setToast({ text }), ...actions,
+    status, profiles, profileId, profile, tracker, discovery, busy, results, route,
+    run, read, refresh, selectProfile, loadProfiles, confirm, notify: (text) => setToast({ text }), ...actions,
   };
 
   const [name = "overview", arg] = route;
@@ -178,6 +199,7 @@ export default function App() {
                 </label>
               )}
               <div>{status.gmail.connected ? "Gmail connected" : <a href="/gmail/connect" target="_blank" rel="noreferrer">Connect Gmail</a>}</div>
+              {status.paused && <div><a href="#/settings"><strong>Sending is paused</strong></a></div>}
               <div>{status.auto_send ? <strong>Auto-send is on</strong> : "You approve every email"}</div>
               <div>{status.sends_today} of {status.max_sends_per_day} sent in 24 hours</div>
             </div>
