@@ -1,3 +1,8 @@
+// Signing out, on purpose or because the session ended, takes the whole site back to the sign-in page.
+const signOutListeners = new Set();
+export const onSignedOut = (fn) => { signOutListeners.add(fn); return () => signOutListeners.delete(fn); };
+export const signedOut = (why) => signOutListeners.forEach((fn) => fn(why));
+
 // Every call to Scout's API goes through here. Failures throw an Error with a readable message.
 export async function api(path, { method = "GET", json, body, type } = {}) {
   const headers = {};
@@ -10,11 +15,12 @@ export async function api(path, { method = "GET", json, body, type } = {}) {
   try {
     res = await fetch(path, { method, headers, body });
   } catch {
-    throw new Error("Can't reach Scout. Check that its PowerShell window is still open and running.");
+    throw new Error("Can't reach Scout. Check your connection, and that Scout is still running.");
   }
   if (res.status === 204) return null;
   const isJson = res.headers.get("content-type")?.includes("json");
   const data = isJson ? await res.json() : await res.text();
+  if (res.status === 401 && !path.startsWith("/auth/")) signedOut("You've been signed out. Sign in again to carry on.");
   if (!res.ok) throw new Error(message(data, res));
   return data;
 }
@@ -26,7 +32,7 @@ function message(data, res) {
     const failed = (detail.sources || []).filter((s) => !s.ok).map((s) => `${s.source}: ${s.detail}`);
     return [detail.message, ...failed].filter(Boolean).join(" ") || "Something went wrong.";
   }
-  return detail || `Scout had a problem (error ${res.status}). Its PowerShell window shows the details.`;
+  return detail || `Scout had a problem (error ${res.status}). Its log shows the details.`;
 }
 
 export const when = (iso) =>

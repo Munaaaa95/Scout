@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { cloneElement, useEffect, useRef } from "react";
 import { isWeb } from "./api.js";
 import { useScout } from "./context.js";
 
@@ -28,13 +28,16 @@ export function TaskButton({ task, busyLabel = "Working…", onClick, children, 
   );
 }
 
-export const Field = ({ label, hint, wide, children }) => (
+// `required` marks the label and stops the form saving while the box is empty or only spaces.
+export const Field = ({ label, hint, wide, required, children }) => (
   <label className={"field" + (wide ? " wide" : "")}>
-    <span className="label">{label}</span>
-    {children}
+    <span className="label">{label}{required && <span className="req" aria-hidden="true"> *</span>}</span>
+    {required ? cloneElement(children, { required: true, ...(children.type === "input" ? { pattern: ".*\\S.*", title: `${label} is required` } : {}) }) : children}
     {hint && <span className="hint">{hint}</span>}
   </label>
 );
+
+export const RequiredKey = () => <p className="muted">Boxes marked <span className="req">*</span> must be filled in.</p>;
 
 export const Note = ({ strong, children }) => <div className={"note" + (strong ? " strong" : "")}>{children}</div>;
 
@@ -46,15 +49,46 @@ export const Loading = () => <div className="empty" role="status"><span classNam
 
 export const Badge = ({ tone = "outline", children }) => <span className={`badge ${tone}`}>{children}</span>;
 
-export const External = ({ href, children }) =>
-  isWeb(href) ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : null;
+export const External = ({ href, button, primary, children }) =>
+  isWeb(href) ? <a className={button || primary ? "button" + (primary ? " primary" : "") : undefined} href={href} target="_blank" rel="noreferrer">{children}</a> : null;
 
-// Openings that mention placements or internships.
-export const StudentBadge = ({ job }) => {
-  const text = `${job.title} ${job.description}`;
-  if (/\bsiwes\b|industrial (training|attachment)/i.test(text)) return <Badge tone="light">Mentions SIWES</Badge>;
-  return /\bintern(ship)?s?\b/i.test(job.title) ? <Badge tone="light">Internship</Badge> : null;
-};
+// Scout only knows the posting's address, so this looks the employer up rather than guessing at a site.
+export const FindCompany = ({ name }) => name
+  ? <External href={`https://www.google.com/search?q=${encodeURIComponent(`${name} official website`)}`}>Find {name}'s website</External> : null;
+
+// A posting's text, with its links and email addresses made clickable.
+export const Posting = ({ text }) => (
+  <p className="prose">{text.split(/(https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)/).map((part, i) =>
+    i % 2 === 0 ? part : isWeb(part) ? <External key={i} href={part}>{part}</External> : <a key={i} href={`mailto:${part}`}>{part}</a>)}</p>
+);
+
+// A link that looks and sits like the buttons around it.
+export const ButtonLink = ({ href, primary, children, ...rest }) => <a className={"button" + (primary ? " primary" : "")} href={href} {...rest}>{children}</a>;
+
+// The stable id of one of your achievements, such as exp1-a2.
+export const FactId = ({ children }) => <code className="fact-id">{children}</code>;
+
+const CONTACT = { valid: ["dark", "Looks right"], risky: ["mid", "Check it"], invalid: ["dashed", "Can't receive email"], unknown: ["outline", "Not checked"] };
+export const ContactCheck = ({ contact }) => contact && (
+  <div className="contact-check"><Badge tone={CONTACT[contact.status][0]}>{CONTACT[contact.status][1]}</Badge>
+    <span>{contact.detail} <span className="muted">Confidence {contact.confidence} of 100.</span></span></div>
+);
+
+// What each sentence relies on, from the fact-check.
+export const Basis = ({ items }) => items?.length > 0 && (
+  <details>
+    <summary>What each sentence relies on</summary>
+    <ul className="basis">{items.map((b, i) => (
+      <li key={i}><p>{b.text}</p>
+        {b.evidence.length ? b.evidence.map((e, n) => <p key={n} className="muted">{e.fact_id && <><FactId>{e.fact_id}</FactId> </>}<q>{e.quote}</q>, from {e.source}</p>)
+          : <p className="muted">Passed the fact-check, with no quote to show.</p>}</li>
+    ))}</ul>
+  </details>
+);
+
+// Openings for students and interns, as the server recognises them.
+export const StudentBadge = ({ job }) =>
+  job.student ? <Badge tone="light">{job.student === "siwes" ? "Mentions SIWES" : "Internship"}</Badge> : null;
 
 const STAGE_TONE = {
   found: "outline", matched: "outline", started: "light", email_drafted: "light", email_approved: "mid",
@@ -64,11 +98,11 @@ const STAGE_TONE = {
 export const StageBadge = ({ row }) => <Badge tone={STAGE_TONE[row.stage]}>{row.stage_label}</Badge>;
 
 export const Downloads = ({ kind, id }) => {
-  const base = kind === "cv" ? `/tailored-cvs/${id}` : `/cover-letters/${id}`;
+  const base = { cv: `/tailored-cvs/${id}`, letter: `/cover-letters/${id}`, profile: `/profiles/${id}/cv` }[kind];
   return (
     <span className="downloads">
       {[["pdf", "PDF"], ["docx", "Word"], ["tex", "LaTeX"]].map(([ext, name]) => (
-        <a key={ext} href={`${base}/${ext}`} aria-label={`Download ${kind === "cv" ? "CV" : "cover letter"} as ${name}`}>{name}</a>
+        <a key={ext} className="button small" href={`${base}/${ext}`} download aria-label={`Download ${kind === "letter" ? "cover letter" : "CV"} as ${name}`}>{name}</a>
       ))}
     </span>
   );

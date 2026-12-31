@@ -6,14 +6,23 @@ import { TaskButton } from "./ui.jsx";
 export const JOB_TYPES = ["Full-time jobs", "Internships", "SIWES", "Contract work"];
 
 // Scout's own search of the job market: job boards, then the web, then scoring.
-export default function SearchPanel() {
+const STUDENT = ["Internships", "SIWES"];
+export const wantsStudent = (types) => types.some((t) => STUDENT.includes(t));
+
+// onTypes: told when the kinds of work ticked here change.
+export default function SearchPanel({ onTypes }) {
   const { profile, run, refresh, discovery } = useScout();
   const p = profile.preferences;
   const [roles, setRoles] = useState((p.target_roles.length ? p.target_roles : [profile.profile.headline].filter(Boolean)).join(", "));
   const [places, setPlaces] = useState(p.locations.join(", ") || profile.profile.location || "");
   const [types, setTypes] = useState(p.job_types);
   const running = discovery?.status === "running";
-  const toggle = (t) => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t]);
+  const studentOnly = types.length > 0 && types.every((t) => STUDENT.includes(t));
+  const toggle = (t) => {
+    const next = types.includes(t) ? types.filter((x) => x !== t) : [...types, t];
+    setTypes(next);
+    onTypes?.(next, !types.includes(t) && STUDENT.includes(t));
+  };
 
   const search = (e) => {
     e.preventDefault();
@@ -33,13 +42,13 @@ export default function SearchPanel() {
       {running ? (
         <div className="progress" role="status">
           <span className="spinner" aria-hidden="true" />
-          <div><strong>{discovery.step}</strong><div className="soft">This takes a few minutes. You can use other pages while it runs.</div></div>
+          <div><strong>{discovery.step}</strong><div className="soft">{discovery.result.matches > 0 ? `${plural(discovery.result.matches, "job")} that fit you so far, ready to look at in Find jobs.` : "Jobs that fit you appear in Find jobs as they're scored."} You can use other pages meanwhile.</div></div>
         </div>
       ) : (
         <form onSubmit={search}>
           <div className="form-grid">
-            <label className="field"><span className="label">Roles you want</span>
-              <input required value={roles} placeholder="Backend Engineer, Data Analyst" onChange={(e) => setRoles(e.target.value)} /></label>
+            <label className="field"><span className="label">{studentOnly ? "Area you're interested in (optional)" : "Roles you want *"}</span>
+              <input required={!studentOnly} value={roles} placeholder="Backend Engineer, Data Analyst" onChange={(e) => setRoles(e.target.value)} /></label>
             <label className="field"><span className="label">Where</span>
               <input value={places} placeholder="Lagos, Abuja" onChange={(e) => setPlaces(e.target.value)} /></label>
           </div>
@@ -47,6 +56,7 @@ export default function SearchPanel() {
             <legend className="sr">Type of work</legend>
             {JOB_TYPES.map((t) => <label key={t}><input type="checkbox" checked={types.includes(t)} onChange={() => toggle(t)} /><span>{t}</span></label>)}
           </fieldset>
+          {studentOnly && <p>Companies rarely name a position for SIWES or internships, so Scout shows every opening it finds, in any field.</p>}
           <div className="row">
             <TaskButton task="discovery" type="submit" className="invert" busyLabel="Starting…" disabled={!profile.confirmed_at}>Search the job market</TaskButton>
             {!profile.confirmed_at && <span><a href="#/profile">Confirm your CV details</a> first.</span>}

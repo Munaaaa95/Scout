@@ -52,9 +52,7 @@ async def add_job(profile_id: str, body: AddJobRequest, conn: sqlite3.Connection
         raise HTTPException(503, str(exc)) from exc
     except llm.LLMError as exc:
         raise HTTPException(502, str(exc)) from exc
-    jobs.upsert_many(conn, [job])
-    row = conn.execute("SELECT id FROM jobs WHERE source = ? AND external_id = ?", (job.source, job.external_id)).fetchone()
-    saved = jobs.get(conn, row["id"])
+    saved = jobs.get(conn, jobs.add_own(conn, job))
     matches.decide(conn, profile_id, saved.id, "saved")
     audit.record(conn, profile_id, "Added a job", f"{saved.title} at {saved.company or 'unknown company'}")
     try:

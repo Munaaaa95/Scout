@@ -149,14 +149,14 @@ def run_writer(monkeypatch, rejected, cv=None, draft=DRAFT, seen=None, prompts=N
 def test_writer_follows_email_rules(monkeypatch):
     seen, prompts = {}, []
     subject, body, report = run_writer(monkeypatch, {"proof0s2": "adds leadership"}, seen=seen, prompts=prompts)
-    assert "<scout_email_rules>" in prompts[0] and "Dear Hiring Team" in prompts[0]
+    assert "<scout_email_rules>" in prompts[0] and "Voice" in prompts[0]
     assert subject == "Application: Python Developer - Ada Obi"
     assert body == (
-        "Dear Hiring Team,\n\n"
-        "I am a backend engineer writing about the Python Developer role at Acme.\n\n"   # contraction expanded
+        "Hello Acme team,\n\n"
+        "I'm a backend engineer writing about the Python Developer role at Acme.\n\n"
         "At Paystack I built a Python reconciliation service handling 2M transactions a day.\n\n"
-        "I would welcome a short call about the role. "
-        "I would be glad to send my CV if that would be helpful. Thank you for your time and consideration.\n\n"
+        "I would be glad to send my CV if that would be helpful.\n\n"
+        "I'd welcome a short call about the role. Thank you for your time.\n\n"
         "Best regards,\nAda Obi\n+234 800 000 0000\nada@example.com\n"
         "https://www.linkedin.com/in/adaobi\ngithub.com/adaobi"
     )
@@ -168,7 +168,7 @@ def test_writer_follows_email_rules(monkeypatch):
     assert "second ask" in reasons["Could we arrange a call next week?"]
     assert "BVN" in reasons["My BVN is on file."] and "all-caps" in reasons["I am VERY keen."]
     assert "proof0s1" not in seen  # pre-filtered sentences never reach the verifier
-    assert any("company facts" in w for w in report.warnings)
+    assert any("specific to Acme" in h for h in report.hold_reasons)
 
 
 def test_writer_named_greeting_attachment_role_and_ask_fallback(monkeypatch):
@@ -178,11 +178,11 @@ def test_writer_named_greeting_attachment_role_and_ask_fallback(monkeypatch):
     _, body, _ = run_writer(monkeypatch, {"asks0": "untrue"}, cv=TailoredCV(full_name="Ada Obi"), draft=draft,
                             attached=True, to_name="Ms Okafor")
     paragraphs = body.split("\n\n")
-    assert paragraphs[0] == "Dear Ms Okafor,"
-    assert paragraphs[1].startswith("I am writing to apply for the Python Developer role at Acme.")
+    assert paragraphs[0] == "Hello Ms Okafor,"
+    assert paragraphs[1] == "I build payment systems in Python. I'd like to apply for the Python Developer role at Acme."
     assert paragraphs[2] == "Point A. Point B. Point C. Point D." and paragraphs[3] == "Point E. Point F."
-    assert paragraphs[4] == ("I would welcome the chance to discuss the Python Developer role with you. "
-                             "I have attached my CV. Thank you for your time and consideration.")
+    assert paragraphs[4] == "I have attached my CV."
+    assert paragraphs[5] == "I'd welcome the chance to talk about the Python Developer role. Thank you for your time."
 
 
 def test_writer_fails_when_no_proof_survives(monkeypatch):
@@ -219,6 +219,10 @@ def setup(client, pdf_bytes, monkeypatch):
     async def no_site(url):
         return [], "skipped in tests"
     monkeypatch.setattr(research, "read_site", no_site)
+
+    async def no_search(prompt):
+        return []
+    monkeypatch.setattr(llm, "search_grounded", no_search)
     draft = EmailDraft(opening=["I am writing about the Python Developer role."],
                        proof=[EmailParagraphDraft(sentences=["I build services in Python."])],
                        ask="I would welcome a short call.")
@@ -259,7 +263,7 @@ def test_review_flow_draft_approve_send(setup):
     assert o["subject"] == "Application: Python Developer - Ada Obi"
     assert o["research"]["website"] == "https://acme.com/" and o["research"]["recipients_found"] == ["careers@acme.com"]
     assert any("asks for a CV by email" in w for w in o["report"]["warnings"])
-    assert o["body"].startswith("Dear Hiring Team,") and "Ada Obi" in o["body"]
+    assert o["body"].startswith("Hello Acme team,") and "Ada Obi" in o["body"]
 
     oid = o["id"]
     assert client.post(f"/outreach/{oid}/send", json={"confirm": True}).status_code == 409  # not approved
@@ -315,7 +319,7 @@ def test_attaches_cv_only_when_posting_asks(setup):
     t = make_tailored_cv(client, pid, ids["a"])
     o = client.post(f"/profiles/{pid}/outreach", json={"job_id": ids["a"], "to_name": "Ms Okafor"}).json()
     assert o["tailored_cv_id"] == t.id and "I have attached my CV." in o["body"]
-    assert o["body"].startswith("Dear Ms Okafor,")
+    assert o["body"].startswith("Hello Ms Okafor,")
     # A CV made for another job can't be attached.
     bad = client.post(f"/profiles/{pid}/outreach", json={"job_id": ids["b"], "tailored_cv_id": t.id})
     assert bad.status_code == 400

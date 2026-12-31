@@ -84,8 +84,8 @@ def _latest(conn, sql: str, profile_id: str) -> dict[str, str]:
 
 def build(conn: sqlite3.Connection, profile_id: str) -> Tracker:
     emails = _latest_email(conn, profile_id)
-    cvs = _latest(conn, "SELECT 'job-' || job_id AS k, id FROM tailored_cvs WHERE profile_id = ? ORDER BY created_at",
-                  profile_id)
+    cvs = _latest(conn, "SELECT CASE WHEN job_id IS NOT NULL THEN 'job-' || job_id ELSE 'company-' || company_id"
+                        " END AS k, id FROM tailored_cvs WHERE profile_id = ? ORDER BY created_at", profile_id)
     letters = _latest(conn, "SELECT CASE WHEN job_id IS NOT NULL THEN 'job-' || job_id ELSE 'company-' || company_id"
                             " END AS k, id FROM cover_letters WHERE profile_id = ? ORDER BY created_at", profile_id)
     outcomes = {r["target"]: r for r in conn.execute("SELECT * FROM tracker_outcomes WHERE profile_id = ?", (profile_id,))}
@@ -109,7 +109,7 @@ def build(conn: sqlite3.Connection, profile_id: str) -> Tracker:
     for c in conn.execute("SELECT * FROM companies WHERE profile_id = ? ORDER BY id", (profile_id,)):
         key = f"company-{c['id']}"
         rows.append(_row(key, "company", c["name"], c["role"], c["purpose"], "your list", c["website"],
-                         emails.get(key), None, letters.get(key), outcomes.get(key), None,
+                         emails.get(key), cvs.get(key), letters.get(key), outcomes.get(key), None,
                          c["status"], c["error"], c["created_at"]))
     due = _follow_ups_due(conn, profile_id)
     for r in rows:

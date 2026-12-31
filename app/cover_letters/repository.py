@@ -45,5 +45,12 @@ def list_for_profile(conn: sqlite3.Connection, profile_id: str) -> list[CoverLet
 
 def update_letter(conn: sqlite3.Connection, letter_id: str, letter: CoverLetter) -> CoverLetterOut:
     with conn:
+        conn.execute("INSERT INTO letter_versions SELECT id, letter, ? FROM cover_letters WHERE id = ?",
+                     (datetime.now(timezone.utc).isoformat(), letter_id))
         conn.execute("UPDATE cover_letters SET letter = ? WHERE id = ?", (letter.model_dump_json(), letter_id))
     return get(conn, letter_id)
+
+
+def versions(conn: sqlite3.Connection, letter_id: str) -> list[dict]:
+    return [{"letter": CoverLetter.model_validate_json(r["letter"]), "replaced_at": r["replaced_at"]} for r in conn.execute(
+        "SELECT letter, replaced_at FROM letter_versions WHERE letter_id = ? ORDER BY replaced_at DESC", (letter_id,))]

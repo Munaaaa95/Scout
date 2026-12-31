@@ -19,6 +19,11 @@ def get_gemini_models() -> list[str]:
     return _csv(os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL)
 
 
+def get_quick_model() -> str:
+    """For sorting and scoring, where speed matters more than writing. Defaults to the last model listed."""
+    return os.getenv("GEMINI_QUICK_MODEL") or get_gemini_models()[-1]
+
+
 @dataclass(frozen=True)
 class Settings:
     db_path: Path

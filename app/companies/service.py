@@ -8,7 +8,7 @@ import asyncio
 import logging
 import sqlite3
 
-from app import llm
+from app import llm, who
 from app.companies import repository
 from app.outreach import queue
 from app.outreach import repository as outreach_repo
@@ -25,7 +25,9 @@ def start(conn: sqlite3.Connection, list_id: str) -> None:
     task = _running.get(list_id)
     if task and not task.done():
         return
-    _running[list_id] = asyncio.create_task(process_list(conn, list_id))
+    owner = conn.execute("SELECT profile_id FROM company_lists WHERE id = ?", (list_id,)).fetchone()
+    with who.acting_as(who.owner_of(conn, owner["profile_id"]) if owner else ""):  # the task keeps this after we leave
+        _running[list_id] = asyncio.create_task(process_list(conn, list_id))
 
 
 def is_running(list_id: str) -> bool:

@@ -58,6 +58,8 @@ def home_places(profile: CVProfile, prefs: Preferences) -> list[str]:
 def passes_filters(
     job: JobOut, prefs: Preferences, max_age_days: int, home: list[str] | None = None, now: datetime | None = None
 ) -> bool:
+    if prefs.student_only and not job.student:
+        return False
     now = now or datetime.now(timezone.utc)
     home = home if home is not None else [loc.lower() for loc in prefs.locations]
     # Company boards list only open roles (some stay open for years), so age matters only for job-board feeds.
@@ -77,6 +79,8 @@ def passes_filters(
         return remote_region_ok(job.location, home)
     if prefs.locations and job.location:
         here = job.location.lower()
+        if here in ("all", "nigeria", "nationwide"):
+            return True
         wanted = [loc.lower() for loc in prefs.locations]
         return any(w in here or here in w for w in wanted)
     return True

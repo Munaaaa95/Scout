@@ -17,7 +17,7 @@ from app.cover_letters import writer as letter_writer
 from app.cover_letters.models import CoverLetterDraft
 from app.jobs import repository as jobs_repo
 from app.jobs.models import Job
-from app.outreach import gmail, queue, research, writer
+from app.outreach import gmail, queue, repository, research, writer
 from app.outreach.models import CompanyResearch, EmailDraft, EmailParagraphDraft, ResearchDraft
 from app.outreach.target import Target
 from app.profile.models import CVProfile, Education, Experience, SiwesDetails
@@ -34,6 +34,7 @@ SIWES = SiwesDetails(level="300 level", duration="six months", start_date="June 
 
 def fake_llm(rejected=(), email=None, letter=None, calls=None):
     email = email or EmailDraft(opening=["I am a Computer Science student who builds web services."],
+                                connection=["Your payments work is close to what I built."],
                                 proof=[EmailParagraphDraft(sentences=["At Paystack I built a payment service in Python."])],
                                 ask="Would you consider me?")
     letter = letter or CoverLetterDraft(
@@ -41,7 +42,7 @@ def fake_llm(rejected=(), email=None, letter=None, calls=None):
         body=[EmailParagraphDraft(sentences=["At Paystack I built a payment service in Python.", "I am a hard-working team player."])],
         interest="I would bring the same care to Acme.")
 
-    async def extract(*, system, user_content, schema):
+    async def extract(*, system, user_content, schema, quick=False):
         if calls is not None:
             calls.append(schema.__name__)
         if schema is EmailDraft:
@@ -132,13 +133,12 @@ def write(monkeypatch, target, siwes=None, **kw):
 def test_siwes_email_states_exactly_what_is_asked(monkeypatch):
     subject, body, report = write(monkeypatch, company("siwes", "software engineering"), SIWES)
     assert subject == "SIWES Internship Inquiry - Ada Obi, Computer Science, Covenant University"
-    assert ("I am a 300 level Computer Science student at Covenant University, and my programme requires a "
-            "six months SIWES placement from June 2027 to November 2027.") in body
-    assert "My institution provides a letter of introduction, a log book and ITF forms, which I can supply on request." in body
+    assert "I'm a 300 level Computer Science student at Covenant University." in body
+    assert "My SIWES placement runs for six months from June 2027 to November 2027." in body
+    assert "My school provides a letter of introduction, a log book and ITF forms, which I can supply on request." in body
     # Scout's own ask, as a question (no vacancy assumed); the model's ask is ignored.
-    assert ("Could you let me know whether Acme could host me for a six months SIWES placement from June 2027 to "
-            "November 2027?") in body and "Would you consider me?" not in body
-    assert "I am writing to ask whether you could offer me a SIWES placement in software engineering at Acme." in body
+    assert "Would Acme be open to hosting me for my SIWES placement?" in body and "Would you consider me?" not in body
+    assert "I'd like to do my SIWES placement in software engineering at Acme." in body
     assert report.hold_reasons == []
 
 
@@ -150,10 +150,10 @@ def test_missing_siwes_details_hold_the_email(monkeypatch):
 def test_internship_and_job_inquiries(monkeypatch):
     subject, body, _ = write(monkeypatch, company("internship", "data analysis"))
     assert subject == "Internship Inquiry: data analysis - Ada Obi"
-    assert "Could you let me know whether Acme could take me on as an intern in data analysis?" in body
+    assert "Would Acme be open to taking me on as an intern in data analysis?" in body
     subject, body, _ = write(monkeypatch, company("job", "Backend Engineer"))
     assert subject == "Job Inquiry: Backend Engineer - Ada Obi"
-    assert "Could you let me know whether Acme has any openings for a Backend Engineer or a similar role?" in body
+    assert "Does Acme have any openings for a Backend Engineer or a similar role?" in body
 
 
 def test_company_search_keeps_grounded_statements(monkeypatch):
@@ -174,6 +174,8 @@ def app_client(client, pdf_bytes, monkeypatch):
     pid = client.post("/profiles", content=pdf_bytes, headers={"Content-Type": "application/pdf"}).json()["id"]
     client.post(f"/profiles/{pid}/confirm")
     monkeypatch.setattr(queue, "auto_hold", lambda conn: None)
+    # These tests are about companies you've written to before; tests/test_requirements.py covers first contact.
+    monkeypatch.setattr(repository, "first_to_company", lambda conn, o: False)
     async def no_site(url):
         return [], "skipped in tests"
     async def no_search(prompt):
@@ -219,7 +221,7 @@ def test_upload_researches_and_drafts_each_company(app_client):
     emails = {o["company"]: o for o in client.get(f"/profiles/{pid}/outreach").json()}
     acme = emails["Acme"]
     assert acme["status"] == "draft" and acme["to"] == "hr@acme.com" and acme["to_source"] == "your list"
-    assert acme["body"].startswith("Dear Ms Okafor,") and acme["purpose"] == "internship"
+    assert acme["body"].startswith("Hello Ms Okafor,") and acme["purpose"] == "internship"
     assert acme["subject"] == "Internship Inquiry: Backend - Ada Obi" and acme["target"].startswith("company-")
     assert emails["NoMail"]["report"]["hold_reasons"] and log["sent"] == []  # approval needed: nothing sent
 
@@ -258,7 +260,7 @@ def waiting_email(client, pid, monkeypatch, to="hr@acme.com"):
     client.put("/settings", json={"auto_send": True})
     conn = client.app.state.db
     jobs_repo.upsert_many(conn, [Job(source="myjobmag", external_id=to, title="Python Developer", url="https://x/1",
-                                     company="Acme", description="Python.")])
+                                     company=to.split("@")[1], description="Python.")])
     job_id = conn.execute("SELECT id FROM jobs WHERE external_id = ?", (to,)).fetchone()["id"]
     monkeypatch.setenv("SCOUT_MAX_SENDS_PER_DAY", "0")
     o = client.post(f"/profiles/{pid}/outreach", json={"job_id": job_id, "to": to}).json()
@@ -328,7 +330,7 @@ def test_interrupted_send_is_freed_on_restart_but_not_resent(app_client, monkeyp
     assert client.post(f"/outreach/{oid}/discard").status_code == 409  # stuck
 
     from fastapi.testclient import TestClient
-    with TestClient(client.app) as restarted:  # startup runs recovery, then the retry loop
+    with TestClient(client.app, cookies=client.cookies) as restarted:  # startup runs recovery, then the retry loop
         o = restarted.get(f"/outreach/{oid}").json()
         assert o["status"] == "approved" and "Sent folder" in o["error"]
         assert restarted.portal.call(queue.retry_waiting, restarted.app.state.db) == 0 and log["sent"] == []
@@ -409,7 +411,7 @@ def test_tracker_outcomes_status_and_dashboard(app_client, monkeypatch, tmp_path
     assert status["gmail"]["email"] == "ada@gmail.com" and status["max_sends_per_day"] == 15
     assert client.get("/profiles").json()[0]["id"] == pid
     page = client.get("/dashboard")
-    assert page.status_code == 200 and "Review queue" in page.text and "Do-not-contact" in page.text
+    assert page.status_code == 200 and "npm run build" in page.text
     assert client.get("/", follow_redirects=False).headers["location"] == "/dashboard"
 
     # Once the React app is built, it's served instead.

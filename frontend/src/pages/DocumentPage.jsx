@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, when } from "../api.js";
 import { useScout } from "../context.js";
-import { Downloads, Loading, Note, Page, Removed, TaskButton } from "../ui.jsx";
+import CvCompare from "../CvCompare.jsx";
+import { Basis, ButtonLink, Downloads, Loading, Note, Page, Removed, TaskButton } from "../ui.jsx";
 
 export default function DocumentPage({ kind, id }) {
   const [doc, setDoc] = useState(null);
@@ -12,7 +13,7 @@ export default function DocumentPage({ kind, id }) {
     api(path).then((d) => live && setDoc(d), (e) => live && setError(e.message));
     return () => { live = false; };
   }, [path]);
-  if (error) return <Page title="Document"><Note strong>{error}</Note><a href="#/applications">Back to applications</a></Page>;
+  if (error) return <Page title="Document"><Note strong>{error}</Note><div><ButtonLink href="#/applications">Back to applications</ButtonLink></div></Page>;
   if (!doc) return <Loading />;
   return (
     <Page title={kind === "cv" ? "Tailored CV" : "Cover letter"}
@@ -20,14 +21,21 @@ export default function DocumentPage({ kind, id }) {
       actions={<Downloads kind={kind} id={id} />}>
       {doc.report.warnings.length > 0 && <Note strong><strong>Worth checking</strong><ul>{doc.report.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></Note>}
       {kind === "cv" ? <Cv doc={doc} /> : <Letter key={doc.id} doc={doc} path={path} onSaved={setDoc} />}
-      <p><a href="#/applications">Back to applications</a></p>
+      <div><ButtonLink href="#/applications">Back to applications</ButtonLink></div>
     </Page>
   );
 }
 
-function Cv({ doc: { cv, report } }) {
+function Cv({ doc }) {
+  const { cv, report } = doc;
+  const [view, setView] = useState("cv");
   return (
     <>
+      <div className="tabs" role="group" aria-label="View">
+        <button type="button" aria-pressed={view === "cv"} onClick={() => setView("cv")}>The CV</button>
+        <button type="button" aria-pressed={view === "compare"} onClick={() => setView("compare")}>Compare with my details</button>
+      </div>
+      {view === "compare" ? <section className="panel"><CvCompare doc={doc} /></section> : <>
       <article className="panel paper">
         <h2>{cv.full_name}</h2>
         {cv.headline && <p>{cv.headline}</p>}
@@ -41,6 +49,7 @@ function Cv({ doc: { cv, report } }) {
         {cv.projects.length > 0 && <><h3>Projects</h3><ul>{cv.projects.map((p, i) => <li key={i}><strong>{p.name}</strong> {p.description}</li>)}</ul></>}
       </article>
       <p className="muted">This shows the main sections. Download it to see the full layout.</p>
+      </>}
       {report.keywords_covered?.length + report.keywords_missing?.length > 0 && (
         <section className="panel">
           <h2>Keywords from the posting</h2>
@@ -58,7 +67,9 @@ function Cv({ doc: { cv, report } }) {
 }
 
 function Letter({ doc, path, onSaved }) {
-  const { run } = useScout();
+  const { run, read } = useScout();
+  const [versions, setVersions] = useState([]);
+  useEffect(() => { read(`${path}/versions`).then((v) => v && setVersions(v)); }, [doc]);
   const [greeting, setGreeting] = useState(doc.letter.greeting);
   const [text, setText] = useState(doc.letter.paragraphs.join("\n\n"));
   const edited = greeting !== doc.letter.greeting || text !== doc.letter.paragraphs.join("\n\n");
@@ -76,7 +87,11 @@ function Letter({ doc, path, onSaved }) {
         <TaskButton task="save-letter" className="primary" busyLabel="Saving…" disabled={!edited || !text.trim()} onClick={save}>Save letter</TaskButton>
         {edited && <span className="muted"> Save before downloading to include your changes.</span>}
       </section>
+      <Basis items={doc.report.basis} />
       <Removed items={doc.report.removed} />
+      {versions.length > 0 && <details><summary>Earlier versions ({versions.length})</summary>
+        {versions.map((v, i) => <div key={i} className="version"><p className="muted">Replaced {when(v.replaced_at)}</p><p className="prose">{[v.letter.greeting, ...v.letter.paragraphs].join("\n\n")}</p>
+          <button type="button" onClick={() => { setGreeting(v.letter.greeting); setText(v.letter.paragraphs.join("\n\n")); }}>Use this wording</button></div>)}</details>}
     </>
   );
 }

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.profile.models import Education, Experience, Project
 
@@ -52,6 +52,7 @@ class TailoringDraft(BaseModel):
 class ClaimVerdict(BaseModel):
     claim_id: str
     supported: bool
+    evidence: list[str] = Field(default_factory=list, description="If supported: one or two short quotes, copied word for word from the sources, that show it.")
     problem: str | None = Field(None, description="If unsupported: what the claim adds that the sources don't state.")
 
 
@@ -76,6 +77,8 @@ class TailoredCV(BaseModel):
     education: list[Education] = []
     certifications: list[str] = []
     languages: list[str] = []
+    personal: list[str] = []  # only what you chose to show, copied from your settings
+    referees: list[str] = []
     section_order: list[str] = []  # empty: the default order (see render.SECTIONS)
 
 
@@ -86,7 +89,17 @@ class Correction(BaseModel):
     action: str  # what Scout did instead
 
 
+class TraceLine(BaseModel):
+    """One line of the tailored CV and the achievement(s) it came from."""
+
+    section: str
+    text: str
+    source_ids: list[str]
+    sources: list[str]  # your original wording
+
+
 class FactCheckReport(BaseModel):
+    trace: list[TraceLine] = []
     corrections: list[Correction] = []
     dropped_skills: list[str] = []
     notes: list[str] = []  # the model's own notes on what it emphasised
@@ -96,14 +109,22 @@ class FactCheckReport(BaseModel):
 
 
 class TailorRequest(BaseModel):
-    job_id: int
+    job_id: int | None = Field(None, description="A posted job. Give this or company_id.")
+    company_id: int | None = Field(None, description="A company with no posting.")
+
+    @model_validator(mode="after")
+    def _one_target(self):
+        if (self.job_id is None) == (self.company_id is None):
+            raise ValueError("Give exactly one of job_id or company_id.")
+        return self
 
 
 class TailoredOut(BaseModel):
     id: str
     profile_id: str
-    job_id: int
-    job_title: str
+    job_id: int | None
+    company_id: int | None = None
+    job_title: str | None  # or the area asked about
     company: str | None
     created_at: str
     cv: TailoredCV

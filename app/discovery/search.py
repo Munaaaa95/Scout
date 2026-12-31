@@ -40,6 +40,15 @@ work as {role} could apply for {kinds}, including ones that aren't \
 advertising. Write one sentence per company, giving its name and what it does. Prefer companies \
 with evidence of this kind of work. List up to 10. {avoid}\
 """
+STUDENT_PROMPT = """\
+Today is {today}. Using Google Search, find companies and organisations in \
+{places} that are taking {kinds} now or for the coming months, in any field. \
+Employers often don't name a position, so include general calls for \
+students. Check job boards and company career pages. Write one sentence per \
+opening, naming the employer and the location. Give the exact title if there is one; if \
+not, write "SIWES Placement" or "Internship", for example "Acme is offering a SIWES Placement in \
+Lagos." Only list openings a source shows; leave out expired ones. List up to 15. {avoid}\
+"""
 LEADS_PROMPT = """\
 You turn statements found by a web search into leads. For each statement that \
 names an employer, return one lead with that statement's id. Copy the company \
@@ -60,7 +69,7 @@ class NothingToSearch(ValueError):
 def wanted_roles(profile: ProfileOut) -> list[str]:
     p, cv = profile.preferences, profile.profile
     roles = p.target_roles or [r for r in [cv.headline or (cv.experience[0].title if cv.experience else None)] if r]
-    if not roles:
+    if not roles and not p.student_only:  # students often apply without a set position
         raise NothingToSearch("Add the roles you want first, so Scout knows what to look for.")
     return roles[:MAX_ROLES]
 
@@ -88,11 +97,17 @@ def plan(profile: ProfileOut) -> list[tuple[str, str]]:
     remote = ", or remote and open to people there" if p.remote is not False else ""
     kinds = " or ".join(t.lower() if t != "SIWES" else "SIWES / industrial training placements" for t in p.job_types) or "jobs"
     avoid = f"Leave out these industries: {', '.join(p.excluded_industries)}." if p.excluded_industries else ""
-    searches = [(f"{role} in {places}", OPENINGS_PROMPT.format(
+    if p.student:
+        kinds_wanted = " and ".join(k for t, k in (("SIWES", "SIWES / industrial training students"), ("Internships", "interns")) if t in p.job_types)
+        general = [(f"SIWES and internships in {places}", STUDENT_PROMPT.format(
+            today=date.today().isoformat(), places=places, kinds=kinds_wanted, avoid=avoid))]
+    else:
+        general = []
+    searches = general + [(f"{role} in {places}", OPENINGS_PROMPT.format(
         today=date.today().isoformat(), kinds=kinds, role=role, places=places, remote=remote, avoid=avoid))
         for role in roles]
     searches.append((f"Companies to contact in {places}", COMPANIES_PROMPT.format(
-        places=places, role=" or ".join(roles), kinds=kinds, avoid=avoid)))
+        places=places, role=" or ".join(roles) or "a student or intern in any field", kinds=kinds, avoid=avoid)))
     return searches
 
 
@@ -101,7 +116,7 @@ async def to_leads(statements: list[tuple[str, str, str]]) -> list[tuple[LeadDra
     if not statements:
         return []
     payload = [{"statement_id": i, "text": text} for i, (text, _, _) in enumerate(statements)]
-    batch = await llm.extract(system=LEADS_PROMPT, schema=LeadBatch,
+    batch = await llm.extract(system=LEADS_PROMPT, schema=LeadBatch, quick=True,
                               user_content=f"<statements>\n{json.dumps(payload, ensure_ascii=False)}\n</statements>")
     out, seen = [], set()
     for lead in batch.leads:

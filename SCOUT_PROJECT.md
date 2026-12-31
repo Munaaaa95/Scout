@@ -404,38 +404,36 @@ Summary of the most important rules:
 
 ## 11. Repository and current status
 
+Updated 31 December 2026. This section describes what exists. Where another section differs, this one is right.
+
 ### 11.1 Layout
 
-```
-scout/
-  backend/
-    app/
-      main.py            FastAPI app (health, CV upload)
-      cli.py             Command line: python -m app.cli parse <file>
-      config.py          Settings from .env
-      llm.py             The only place that calls the model
-      models/profile.py  Master Profile schema, ID assignment
-      tools/parse_cv.py  CV text extraction and parsing
-      prompts/           Versioned prompts and writing rules
-    tests/
-  data/                  Private files (gitignored)
-  docs/                  This file, sources, decisions
-  .env.example
-  requirements.txt
-```
+`app/` is the FastAPI service, one folder per area (`profile`, `jobs`, `discovery`, `matching`, `tailoring`, `cover_letters`, `outreach`, `tracker`), `frontend/` is the React web app, and `tests/` holds the tests. Data is in SQLite under `data/`. The full layout and every endpoint are in `README.md`. The model is Gemini, called only from `app/llm.py`. Prompts sit beside the code that uses them.
 
-### 11.2 Built so far
+### 11.2 Requirements met
 
-- Repository, Python environment and starter code.
-- Master Profile schema with code-assigned achievement IDs.
-- `parse_cv` for PDF, DOCX and TXT, with a clear error for scanned PDFs.
-- Command line entry point and a FastAPI app with a CV upload endpoint.
-- Tests for ID assignment, text extraction, error cases and parsing with a mocked model.
-- CV and email writing rules with a sourced evidence file.
+All of PRF, RSR, DSC, EML, APR and SND. CNT except as below. CVT, TRK, PRV and PLT except as below.
 
-### 11.3 Not built yet
+### 11.3 Partly met or different
 
-Profile confirmation, the JobPosting schema, `tailor_cv`, `fact_check`, `draft_email`, `render_cv`, and everything in Phases 2 to 6.
+| ID | What differs |
+|---|---|
+| CNT-3 | Checks that the address's domain accepts email, not that the mailbox exists. That needs a paid verifier. |
+| CVT-4 | A line that fails the fact-check is replaced by the user's own wording and reported. The CV is blocked only when the check can't run. |
+| CVT-9 | Personal details and referees are settings. No photo, because CVT-6 rules out images. |
+| APR-3 | In automatic mode, later emails to a company go out without approval. This departs from goal 4 in section 1.2, and the user has to choose it. |
+| SND-8 | Business hours use this computer's clock and apply to automatic and batch sends, not to Send now. |
+| TRK-1 | The user pastes replies and reports bounces. Reading them automatically needs permission to read the inbox. |
+| PLT-6 | Limits are in tokens, not money. |
+
+Daily search and queued sends run only while Scout is running.
+
+### 11.4 Not built
+
+- PLT-4 is done: accounts, with everything kept separate for each person (`app/accounts.py`). Email codes, invitations and owner-only Gemini caps too (`app/owner.py`). Left for a public launch: HTTPS hosting and billing.
+- PRV-5: legal review before a public launch.
+- NFR-1: encryption of the stored Gmail token. NFR-8: CI. NFR-9: a container.
+- The evaluation set in sections 1.5 and 13.
 
 ---
 

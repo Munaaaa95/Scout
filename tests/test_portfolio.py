@@ -5,6 +5,7 @@ import email
 import httpx2
 import pytest
 
+from app import who
 from app import llm
 from app.outreach import gmail
 from app.portfolio import extract, sources
@@ -218,6 +219,7 @@ def test_callback_completes_sign_in(client, gmail_files, monkeypatch):
     res = client.get(f"/gmail/oauth/callback?state={state}&code=abc")
     assert res.status_code == 200 and "ada@gmail.com" in res.text
     assert used["code"] == "abc" and used["code_verifier"] == verifier and used["state"] == state
-    assert gmail.token_path().exists()
+    with who.acting_as(client.user_id):
+        assert gmail.token_path().exists()
     # The same link can't be replayed.
     assert client.get(f"/gmail/oauth/callback?state={state}&code=abc").status_code == 400

@@ -14,7 +14,7 @@ from urllib.robotparser import RobotFileParser
 
 import httpx2
 
-from app import llm
+from app import llm, trace
 from app.outreach.models import CompanyFact, CompanyResearch, ResearchDraft
 from app.outreach.target import Target
 from app.portfolio.sources import FetchError, SourceDoc, _check_public, fetch_site
@@ -39,7 +39,8 @@ RESEARCH_PROMPT = """\
 You read a company's website (and a job posting it published, if given), and note what \
 a job applicant could truthfully mention to show they know the company: what \
 it does, its products, customers and markets, its mission, and engineering or \
-other work relevant to the role.
+other work relevant to the role. Most useful are the specifics that set it \
+apart: the problem it solves, for whom, and how its product actually works.
 
 Write each fact as the sources state it. Don't add numbers, rankings, \
 funding, customers or claims the sources don't make, and skip marketing \
@@ -140,7 +141,10 @@ async def read_site(url: str) -> tuple[list[SourceDoc], str | None]:
             robots = await _robots(client, url)
             docs = await fetch_site(client, url, 0, allowed=lambda u: robots.can_fetch(ROBOTS_AGENT, u))
         except (FetchError, httpx2.HTTPError) as exc:
+            trace.record("page", "Read a company website", url, ok=False)
             return [], str(exc) or type(exc).__name__
+    for d in docs:
+        trace.record("page", "Read a company website", d.url)
     return docs, None
 
 
@@ -149,7 +153,7 @@ async def read_site(url: str) -> tuple[list[SourceDoc], str | None]:
 SEARCH_PROMPT = """\
 Using Google Search, find out about the company "{company}"{where}. In plain \
 sentences, one fact per sentence, say what it does, its main products or \
-services, its customers or markets, and any engineering or other work a job \
+services, the problem they solve and how they work, its customers or markets, and any engineering or other work a job \
 applicant interested in {interest} could mention. Only state what sources say; \
 no superlatives. If you can't find this company, say so in one sentence.\
 """
@@ -168,7 +172,7 @@ async def search_company(target: Target) -> tuple[CompanyResearch, str]:
         if title and title not in result.pages_read:
             result.pages_read.append(title)
     if result.facts:
-        result.about = result.facts[0].text
+        result.about, result.about_basis = result.facts[0].text, "sourced"
     return result, "\n".join(f.text for f in result.facts)
 
 

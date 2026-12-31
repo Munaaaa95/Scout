@@ -3,10 +3,13 @@
 import re
 
 from app import documents as d
+from app import latex
 from app.tailoring.models import TailoredCV
 
 SECTIONS = ["summary", "skills", "experience", "projects", "education", "certifications", "languages"]
-TITLES = {"summary": "Summary", "skills": "Skills", "experience": "Experience", "projects": "Projects",
+OPTIONAL = ["personal", "referees"]  # country conventions: shown last, and only if you turned them on
+TITLES = {"personal": "Personal Details", "referees": "Referees",
+          "summary": "Summary", "skills": "Skills", "experience": "Experience", "projects": "Projects",
           "education": "Education", "certifications": "Certifications", "languages": "Languages"}
 MAX_PAGES = 2  # the CV rules allow up to two pages
 
@@ -16,7 +19,7 @@ MEDIA_TYPES = {"pdf": "application/pdf", "docx": DOCX_TYPE, "tex": "application/
 
 def section_order(cv: TailoredCV) -> list[str]:
     order = [s for s in dict.fromkeys(cv.section_order) if s in SECTIONS]
-    return order + [s for s in SECTIONS if s not in order]
+    return order + [s for s in SECTIONS if s not in order] + OPTIONAL
 
 
 def _dates(start: str | None, end: str | None, current: bool) -> str:
@@ -29,7 +32,7 @@ def _contact(cv: TailoredCV) -> list[str]:
 
 
 def _present(cv: TailoredCV, name: str) -> bool:
-    return bool({"summary": cv.summary, "skills": cv.skills, "experience": cv.experience,
+    return bool({"personal": cv.personal, "referees": cv.referees, "summary": cv.summary, "skills": cv.skills, "experience": cv.experience,
                  "projects": cv.projects, "education": cv.education,
                  "certifications": cv.certifications, "languages": cv.languages}[name])
 
@@ -71,6 +74,9 @@ def render_docx(cv: TailoredCV) -> bytes:
             d.docx_bullets(doc, cv.certifications)
         elif name == "languages":
             doc.add_paragraph(", ".join(cv.languages))
+        elif name in OPTIONAL:
+            for line in getattr(cv, name):
+                doc.add_paragraph(line)
     return d.docx_bytes(doc)
 
 
@@ -106,12 +112,14 @@ def render_html(cv: TailoredCV) -> str:
             out.append(d.html_bullets(cv.certifications))
         elif name == "languages":
             out.append(f'<p class="tight">{e(", ".join(cv.languages))}</p>')
+        elif name in OPTIONAL:
+            out += [f'<p class="tight">{e(line)}</p>' for line in getattr(cv, name)]
     return "".join(out)
 
 
 def render_pdf(cv: TailoredCV) -> bytes:
-    """A text-based PDF (selectable text, ATS-readable) in the LaTeX layout."""
-    return d.html_to_pdf(render_html(cv))
+    """A text-based PDF (selectable text, ATS-readable): compiled with LaTeX if it's installed, else drawn in the same layout."""
+    return latex.compile(render_tex(cv)) or d.html_to_pdf(render_html(cv))
 
 
 # ---------- LaTeX ----------
@@ -144,6 +152,8 @@ def render_tex(cv: TailoredCV) -> str:
             out.append(d.tex_bullets(cv.certifications))
         elif name == "languages":
             out.append(t(", ".join(cv.languages)))
+        elif name in OPTIONAL:
+            out.append(r" \\ ".join(t(line) for line in getattr(cv, name)))
     out.append(r"\end{document}")
     return "\n\n".join(x for x in out if x) + "\n"
 

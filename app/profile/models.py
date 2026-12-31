@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -60,6 +60,14 @@ class SiwesDetails(BaseModel):
     )
 
 
+class CvConventions(BaseModel):
+    """What CVs carry where you're applying. Norms differ by country, so nothing here is on by default."""
+
+    personal_details: list[str] = Field(default_factory=list, max_length=8, description="Lines such as 'Date of birth: 4 May 2004'.")
+    referees: Literal["none", "on_request", "listed"] = "none"
+    referee_list: list[str] = Field(default_factory=list, max_length=4, description="One referee per item: name, title, contact.")
+
+
 class Preferences(BaseModel):
     """What the user wants in a job. Set by the user, not extracted."""
 
@@ -72,10 +80,35 @@ class Preferences(BaseModel):
     siwes: SiwesDetails | None = None
     job_types: list[Literal["Full-time jobs", "Internships", "SIWES", "Contract work"]] = Field(default_factory=list)
     excluded_industries: list[str] = Field(default_factory=list)
+    company_sizes: list[Literal["Small (under 50)", "Medium (50 to 250)", "Large (over 250)"]] = Field(default_factory=list)
+    cv_conventions: CvConventions = Field(default_factory=CvConventions)
     availability: str | None = Field(None, max_length=200)
     work_authorization: str | None = Field(None, max_length=200)
-    journey: str | None = Field(None, max_length=4000, description="Your own account of your niche and path; may be used as fact.")
+    journey: str | None = Field(None, max_length=8000, description="Your pitch: what you've built, run or achieved, in your own words. May be used as fact.")
+    linkedin_text: str | None = Field(None, max_length=8000, description="Pasted from your LinkedIn, which doesn't let Scout read it. May be used as fact.")
+    linkedin_posts: list[Annotated[str, Field(max_length=3000)]] = Field(default_factory=list, max_length=2, description="Posts you've written: used as fact and for your voice.")
+    resume_link: str | None = Field(None, max_length=500, pattern=r"^https?://\S+$", description="A link to your resume, put in emails that don't have a CV or resume attached.")
     voice_sample: str | None = Field(None, max_length=4000, description="Your own writing, for tone only; never a source of facts.")
+
+    @property
+    def story(self) -> str | None:
+        """Everything the user has said about themselves outside the CV. Usable as fact."""
+        return "\n\n".join(filter(None, [self.journey, self.linkedin_text and f"From my LinkedIn:\n{self.linkedin_text}",
+                                        *(f"A LinkedIn post I wrote:\n{p}" for p in self.linkedin_posts)])) or None
+
+    @property
+    def voice(self) -> str | None:
+        """Their own writing, to match how they sound."""
+        return "\n\n---\n\n".join(filter(None, [self.voice_sample, *self.linkedin_posts])) or None
+
+    @property
+    def student(self) -> bool:
+        """Looking for SIWES or internships, maybe among other things."""
+        return bool({"SIWES", "Internships"} & set(self.job_types))
+
+    @property
+    def student_only(self) -> bool:
+        return self.student and set(self.job_types) <= {"SIWES", "Internships"}
 
 
 class PortfolioItem(BaseModel):
@@ -90,6 +123,20 @@ class PortfolioItem(BaseModel):
     evidence: str = ""  # the source text this item was taken from; used to fact-check CV wording
 
 
+class RoleIds(BaseModel):
+    id: str  # exp1
+    achievements: list[str] = []  # exp1-a1, in the order of the role's highlights
+
+
+class FactIds(BaseModel):
+    """Stable ids, in the same order as the profile's lists. See app/profile/facts.py."""
+
+    experience: list[RoleIds] = []
+    education: list[str] = []
+    projects: list[str] = []
+    next: dict[str, int] = {}  # last number used per prefix, so ids are never reused
+
+
 class ProfileOut(BaseModel):
     id: str
     created_at: str
@@ -99,3 +146,4 @@ class ProfileOut(BaseModel):
     preferences: Preferences
     portfolio: list[PortfolioItem] = []
     confirmed_at: str | None = None
+    fact_ids: FactIds = FactIds()

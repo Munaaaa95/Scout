@@ -139,12 +139,12 @@ def test_tailoring_api(client, pdf_bytes, monkeypatch):
                                                     url="https://x/1", company="Canonical", description="Python")])
     job_id = jobs_repo.search(client.app.state.db)[0].id
 
-    async def fake_tailor(profile, raw_text, job, portfolio=None):
+    async def fake_tailor(profile, raw_text, job, portfolio=None, *ids_and_conventions):
         from app.tailoring.models import FactCheckReport
         assert "Paystack" in raw_text
         return TailoredCV(full_name=profile.full_name, experience=profile.experience), FactCheckReport()
 
-    monkeypatch.setattr("app.tailoring.router.tailor", fake_tailor)
+    monkeypatch.setattr("app.tailoring.service.tailor", fake_tailor)
     assert client.post(f"/profiles/{pid}/tailored-cvs", json={"job_id": 999}).status_code == 404
     res = client.post(f"/profiles/{pid}/tailored-cvs", json={"job_id": job_id})
     assert res.status_code == 201, res.text

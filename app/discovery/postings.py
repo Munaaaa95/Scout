@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 import httpx2
 
-from app import llm
+from app import llm, trace
 from app.discovery.models import JobPostingDraft
 from app.jobs.models import Job
 from app.outreach.research import ROBOTS_AGENT, USER_AGENT, _robots
@@ -46,12 +46,14 @@ async def read_page(url: str) -> tuple[str, str]:
                                    "Copy the posting's text and paste it instead.")
             final, text, _ = await _get_page(client, url)
         except httpx2.HTTPStatusError as exc:
+            trace.record("page", "Opened a job posting", url, ok=False)
             if exc.response.status_code in GONE:
                 raise PostingGone("That posting is no longer online.") from exc
             raise PostingError(f"The page couldn't be opened (error {exc.response.status_code}). "
                                "Copy the posting's text and paste it instead.") from exc
         except (FetchError, httpx2.HTTPError) as exc:
             raise PostingError(f"The page couldn't be read: {exc or type(exc).__name__}") from exc
+    trace.record("page", "Opened a job posting", final)
     return final, text
 
 
@@ -61,7 +63,7 @@ async def parse_posting(text: str, url: str = "") -> Job:
         raise PostingError("That's too short to be a job posting. If you gave a link, the page may need a browser "
                            "to show its text; paste the text instead.")
     draft = await llm.extract(system=PROMPT, user_content=f"<posting>\n{json.dumps(text, ensure_ascii=False)}\n</posting>",
-                              schema=JobPostingDraft)
+                              schema=JobPostingDraft, quick=True)
     if not draft.is_job_posting or not (draft.title or "").strip():
         raise PostingError("That doesn't look like a single job posting. Paste the text of one advert.")
     source = norm(text)

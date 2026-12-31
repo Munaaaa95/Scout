@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field, model_validator
 
-from app.outreach.models import EmailParagraphDraft, RemovedSentence
+from app.outreach.models import EmailParagraphDraft, RemovedSentence, SentenceBasis
 
 # ---------- what Gemini writes ----------
 
@@ -30,6 +30,7 @@ class CoverLetter(BaseModel):
 
 
 class LetterReport(BaseModel):
+    basis: list[SentenceBasis] = []  # what each checked sentence relies on
     removed: list[RemovedSentence] = []
     notes: list[str] = []
     warnings: list[str] = []

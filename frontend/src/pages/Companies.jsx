@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, plural, PURPOSE, when } from "../api.js";
 import { useScout } from "../context.js";
-import { Badge, Empty, Field, Loading, Note, Page, TaskButton } from "../ui.jsx";
+import { NoLetterNote, useSiwesLetter } from "../SiwesLetter.jsx";
+import { Badge, ButtonLink, Empty, Field, Loading, Note, Page, TaskButton } from "../ui.jsx";
 
 const TONE = { suggested: "light", drafted: "dark", working: "mid", pending: "outline", failed: "dashed", skipped: "muted" };
 const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
@@ -16,6 +17,7 @@ export default function Companies() {
   const load = () => read(`/profiles/${profileId}/company-lists`).then((r) => r && setLists(r));
   useEffect(() => { load(); }, [profileId, status]);
   const s = profile.preferences.siwes;
+  const [letter] = useSiwesLetter();
   const siwesMissing = purpose === "siwes" && !(s?.level && s?.duration && s?.start_date);
 
   const upload = () => run("upload-list", async () => {
@@ -28,7 +30,8 @@ export default function Companies() {
   });
 
   return (
-    <Page title="Companies" intro="Upload companies you'd like to work for. Scout researches each one and drafts an email.">
+    <Page title="Company lists" intro="Upload many companies at once. Scout researches each one and drafts an email."
+      actions={<ButtonLink href="#/write">Email just one company</ButtonLink>}>
       <section className="panel">
         <div className="form-grid">
           <Field label="Spreadsheet" hint="CSV or Excel. Needs a Company column. Email, Website, Contact name, Role and Purpose are optional.">
@@ -39,10 +42,11 @@ export default function Companies() {
           </Field>
           <Field label="Role or area (optional)"><input value={role} maxLength={100} placeholder="Software engineering" onChange={(e) => setRole(e.target.value)} /></Field>
         </div>
+        {purpose === "siwes" && letter === null && <NoLetterNote />}
         {siwesMissing && <Note strong>SIWES emails must state your level, duration and dates. <a href="#/settings">Add them in Settings</a> first, or each email will wait for you.</Note>}
-        {status.auto_send && <Note strong>Auto-send is on, so emails that pass every check will be sent without asking you.</Note>}
+        {status.auto_send && <Note strong>Auto-send is on. The first email to each company still waits for you; after that, ones that pass every check go out by themselves.</Note>}
         <TaskButton task="upload-list" className="primary" busyLabel="Uploading…" disabled={!file} onClick={upload}>
-          {status.auto_send ? "Upload, draft and send" : "Upload and draft emails"}
+          Upload and draft emails
         </TaskButton>
       </section>
       <h2>Your lists</h2>
@@ -71,7 +75,7 @@ function List({ list }) {
         {rows ? (
           <ul className="plain-list">{rows.map((r) => (
             <li key={r.id}><span><strong>{r.name}</strong> <span className="muted">{r.error || r.email || "No email address"}</span></span>
-              <span className="row">{r.outreach_id && <a href={`#/emails/${r.outreach_id}`}>Open email</a>}<Badge tone={TONE[r.status]}>{r.status}</Badge></span></li>
+              <span className="row">{r.outreach_id && <ButtonLink href={`#/emails/${r.outreach_id}`}>Open email</ButtonLink>}<Badge tone={TONE[r.status]}>{r.status}</Badge></span></li>
           ))}</ul>
         ) : open && <Loading />}
       </details>

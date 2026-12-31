@@ -4,6 +4,7 @@ import sqlite3
 
 import httpx2
 
+from app import trace
 from app.config import get_settings
 from app.jobs import repository
 from app.jobs.models import RefreshResult, SourceResult
@@ -37,6 +38,7 @@ async def refresh_jobs(conn: sqlite3.Connection, transport: httpx2.AsyncBaseTran
     all_jobs, summaries = [], []
     for source, jobs, error in results:
         all_jobs += jobs
+        trace.record("page", "Read a job board", source.url, ok=not error)
         summaries.append(SourceResult(source=source.name, fetched=len(jobs), error=error))
     new, updated = repository.upsert_many(conn, all_jobs)
     return RefreshResult(sources=summaries, new=new, updated=updated)

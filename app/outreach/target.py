@@ -5,7 +5,6 @@ placement. For companies without a posting the email says exactly that, so one
 email is both the inquiry and the cold email.
 """
 
-import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -28,6 +27,7 @@ class Target:
     source: str | None = None  # where the posting was found
     job_id: int | None = None
     company_id: int | None = None
+    notes: str | None = None  # what the candidate knows about a company with no posting
 
     @property
     def key(self) -> str:
@@ -59,16 +59,11 @@ class Target:
             "type": "posted job" if self.kind == "job" else "company with no posting (unsolicited)",
             "asking_for": {"job": "a job", "internship": "an internship", "siwes": "a SIWES placement"}[self.purpose],
             "role_or_area": self.role, "company": self.company, "posting": self.description[:6000] or None,
-        }
+        } | ({"what_the_candidate_knows": self.notes[:6000]} if self.notes else {})
 
 
 def purpose_of_job(job: JobOut) -> Purpose:
-    text = f"{job.title}\n{job.description}"
-    if re.search(r"\bsiwes\b|industrial (training|attachment)", text, re.I):
-        return "siwes"
-    if re.search(r"\bintern(ship)?s?\b", job.title, re.I):
-        return "internship"
-    return "job"
+    return job.student or "job"
 
 
 def from_job(job: JobOut) -> Target:
@@ -79,7 +74,7 @@ def from_job(job: JobOut) -> Target:
 def from_company(row) -> Target:
     """From a `companies` row."""
     return Target(kind="company", purpose=row["purpose"], company=row["name"], role=row["role"],
-                  url=row["website"], company_id=row["id"])
+                  url=row["website"], company_id=row["id"], notes=row["notes"])
 
 
 class TargetNotFound(LookupError):

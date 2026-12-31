@@ -99,7 +99,7 @@ async def write_letter(
 
     kept = await w.screen_and_verify(parts, sources, phone=profile.phone, removed=report.removed,
                                      ask_parts={"opening", "interest"}, verifier_prompt=VERIFIER_PROMPT,
-                                     extra_check=generic)
+                                     extra_check=generic, basis=report.basis)
     opening = kept["opening"]
     body = [kept[p] for p, _ in parts if p.startswith("body") and kept[p]]
     if not body:

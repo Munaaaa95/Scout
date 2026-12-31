@@ -17,6 +17,29 @@ CV_LINES = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def no_latex(monkeypatch):
+    """Results shouldn't depend on whether this computer has LaTeX."""
+    monkeypatch.setenv("SCOUT_LATEX", "off")
+
+
+@pytest.fixture(autouse=True)
+def no_gemini(monkeypatch):
+    """A test that forgets to fake Gemini fails, instead of using the key in .env."""
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GOOGLE_API_KEY", "")
+
+
+@pytest.fixture(autouse=True)
+def no_mail(monkeypatch):
+    """Nor send real email, whatever .env says."""
+    from app import accounts
+
+    for name in ("SCOUT_SMTP_HOST", "SCOUT_OWNER_EMAIL", "SCOUT_PUBLIC_URL"):
+        monkeypatch.setenv(name, "")
+    accounts._failures.clear()
+
+
 @pytest.fixture
 def pdf_bytes() -> bytes:
     doc = pymupdf.open()
@@ -44,6 +67,7 @@ def docx_bytes() -> bytes:
 FAKE_PROFILE = CVProfile(
     full_name="Ada Obi",
     email="ada@example.com",
+    phone="+234 801 234 5678",
     location="Lagos, Nigeria",
     skills=["Python", "FastAPI", "PostgreSQL"],
     experience=[
@@ -58,8 +82,15 @@ FAKE_PROFILE = CVProfile(
 )
 
 
+def sign_up(c, email: str = "ada@example.com") -> str:
+    res = c.post("/auth/sign-up", json={"name": "Ada Obi", "email": email, "password": "correct horse"})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.outreach.contacts._lookup", lambda domain: True)  # no DNS in tests
     monkeypatch.setenv("SCOUT_DB_PATH", str(tmp_path / "test.db"))
     captured: dict = {}
 
@@ -71,6 +102,8 @@ def client(tmp_path, monkeypatch):
 
     from app.main import app
 
-    with TestClient(app) as c:
+    monkeypatch.setattr("app.accounts.SCRYPT_N", 2**4)  # quick hashing
+    with TestClient(app, client=("127.0.0.1", 50000)) as c:
         c.captured = captured
+        c.user_id = sign_up(c)
         yield c

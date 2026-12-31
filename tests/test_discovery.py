@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app import who
 from app import llm
 from app.discovery import postings, search
 from app.discovery import service as discovery
@@ -40,11 +41,11 @@ LEADS = [LeadDraft(statement_id=0, kind="posting", title="Data Analyst", company
 def scout(client, monkeypatch):
     """A confirmed profile, with Gemini, Google Search, web pages and Gmail faked."""
     answers = {LeadBatch: LeadBatch(leads=LEADS), ResearchDraft: ResearchDraft(),
-               EmailDraft: EmailDraft(opening=["I am writing about the role."],
+               EmailDraft: EmailDraft(opening=["I am writing about the role."], connection=["Your work is close to mine."],
                                       proof=[EmailParagraphDraft(sentences=["I build services in Python."])], ask="May we talk?"),
                FollowUpDraft: FollowUpDraft(sentences=["I also know FastAPI."], ask="Is the role still open?")}
 
-    async def extract(*, system, user_content, schema):
+    async def extract(*, system, user_content, schema, quick=False):
         if schema is VerificationResult:
             claims = json.loads(re.search(r"<claims>\n(.*)\n</claims>", user_content, re.S).group(1))
             return VerificationResult(verdicts=[ClaimVerdict(claim_id=c["claim_id"], supported="untrue" not in c["claim"]) for c in claims])
@@ -78,6 +79,10 @@ def scout(client, monkeypatch):
     monkeypatch.setattr(search, "read_page", page)
     monkeypatch.setattr("app.discovery.router.read_page", page)
     monkeypatch.setattr("app.jobs.service.refresh_jobs", feeds)
+
+    async def no_internships(conn, wait_for=None):
+        return RefreshResult(sources=[], new=0, updated=0)
+    monkeypatch.setattr("app.jobs.student.refresh", no_internships)
     monkeypatch.setattr(research, "read_site", no_site)
     monkeypatch.setattr(gmail, "create_draft", lambda **k: "d1")
     monkeypatch.setattr(gmail, "send_draft_checked", lambda d: "m1")
@@ -123,7 +128,7 @@ def test_search_finds_scores_and_lists_only_sourced_leads(scout):
     assert run["status"] == "done", run
     r = run["result"]
     assert (r["web_jobs"], r["companies"], r["matches"]) == (1, 1, 1)  # invented, misquoted and expired ones are gone
-    assert r["problems"] == ["myjobmag couldn't be read."] and r["queries"][0] == "Data Analyst in Lagos"
+    assert r["problems"] == ["myjobmag couldn't be read."] and r["queries"][:2] == ["SIWES and internships in Lagos", "Data Analyst in Lagos"]
     [match] = client.get(f"/profiles/{pid}/matches").json()
     assert match["job"]["source"] == "web search" and match["job"]["url"] == "https://jobs.example.com/1"
     assert "SQL" in match["job"]["description"]
@@ -244,7 +249,7 @@ def test_follow_ups_wait_a_week_and_stop_at_two(scout):
         assert f.status_code == 201, f.text
         f = f.json()
         assert f["status"] == "draft" and f["follow_up_of"] == oid and f["subject"].startswith("Following up: ")
-        assert "I also know FastAPI." in f["body"] and f["body"].startswith("Dear ")
+        assert "I also know FastAPI." in f["body"] and f["body"].startswith("Hello ")
         assert client.post(f"/outreach/{oid}/follow-up").status_code == 409  # one at a time
         client.post(f"/outreach/{f['id']}/approve")
         assert client.post(f"/outreach/{f['id']}/send", json={"confirm": True}).status_code == 200
@@ -293,14 +298,19 @@ def test_bounce_pauses_all_sending(scout, monkeypatch):
 def test_auto_send_hours_and_gap(scout):
     client, pid, _ = scout
     conn, wednesday = client.app.state.db, datetime(2026, 12, 30, 10, 0).astimezone()
-    assert queue.auto_hold(conn, wednesday) is None
-    assert "weekdays" in queue.auto_hold(conn, wednesday.replace(hour=20))
-    assert "weekdays" in queue.auto_hold(conn, wednesday + timedelta(days=3))
+
+    def hold(*args):
+        with who.acting_as(client.user_id):
+            return queue.auto_hold(*args)
+
+    assert hold(conn, wednesday) is None
+    assert "weekdays" in hold(conn, wednesday.replace(hour=20))
+    assert "weekdays" in hold(conn, wednesday + timedelta(days=3))
     oid = sent_email(client, pid, 0)
     with conn:
         conn.execute("UPDATE outreach SET sent_at = ? WHERE id = ?", (wednesday.astimezone(timezone.utc).isoformat(), oid))
-    assert "between emails" in queue.auto_hold(conn, wednesday + timedelta(minutes=4))
-    assert queue.auto_hold(conn, wednesday + timedelta(minutes=21)) is None
+    assert "between emails" in hold(conn, wednesday + timedelta(minutes=4))
+    assert hold(conn, wednesday + timedelta(minutes=21)) is None
 
 
 # ---------- contacts, subjects, versions, keywords ----------
@@ -336,7 +346,7 @@ def test_keyword_check_reports_but_never_adds():
 def test_voice_and_journey_are_optional_and_bounded():
     assert Preferences.model_validate({"target_roles": ["X"]}).job_types == []
     with pytest.raises(ValueError):
-        Preferences(journey="x" * 5000)
+        Preferences(journey="x" * 9000)
 
 
 # ---------- your data ----------

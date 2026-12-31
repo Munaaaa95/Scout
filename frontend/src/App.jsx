@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, plural } from "./api.js";
+import { api, plural, signedOut } from "./api.js";
 import { ScoutContext } from "./context.js";
-import { ConfirmDialog, Loading, Note } from "./ui.jsx";
+import { ConfirmDialog, Loading, Note, TaskButton } from "./ui.jsx";
 import Overview from "./pages/Overview.jsx";
 import Jobs from "./pages/Jobs.jsx";
 import Applications from "./pages/Applications.jsx";
@@ -10,17 +10,29 @@ import Companies from "./pages/Companies.jsx";
 import Profile from "./pages/Profile.jsx";
 import Settings from "./pages/Settings.jsx";
 import DocumentPage from "./pages/DocumentPage.jsx";
+import Review from "./pages/Review.jsx";
+import Write from "./pages/Write.jsx";
+import People from "./pages/People.jsx";
+import Pitch from "./pages/Pitch.jsx";
 
 const PAGES = {
   overview: ["Overview", Overview], profile: ["Your CV and details", Profile], jobs: ["Find jobs", Jobs],
-  applications: ["Applications", Applications], emails: ["Emails", Emails], companies: ["Companies", Companies],
-  settings: ["Settings", Settings],
+  applications: ["Applications", Applications], emails: ["Emails", Emails], pitch: ["Pitch yourself", Pitch], write: ["Email a company", Write], companies: ["Company lists", Companies],
+  settings: ["Settings", Settings], people: ["People and limits", People],
 };
-const NEEDS_PROFILE = ["jobs", "applications", "emails", "companies"];
+const ICONS = {
+  overview: "M3 11 12 4l9 7M6 9.5V20h12V9.5", profile: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4-6 8-6s7 2 8 6",
+  jobs: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM16 16l5 5", applications: "M5 4h14v16H5zM9 9h6M9 13h6M9 17h3",
+  emails: "M3 6h18v12H3zM3 7l9 7 9-7", pitch: "M4 5h16v11H11l-4 4v-4H4ZM8 9h8M8 12h5", write: "M4 20l1-4L16 5l3 3L8 19l-4 1ZM14 7l3 3", companies: "M5 21V4h9v17M14 10h5v11M3 21h18M8 8h3M8 12h3M8 16h3",
+  people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20c.6-4 3-6 6.5-6s5.900 2 6.500 6M16 4.500a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.600 3.500 5.500",
+  settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+};
+const TIER = { 1: "You send every email yourself", 2: "You approve every email", 3: "You approve, one by one or in batches" };
+const NEEDS_PROFILE = ["jobs", "applications", "emails", "pitch", "write", "companies"];
 const readRoute = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
 export const go = (path) => { window.location.hash = "/" + path; };
 
-export default function App() {
+export default function App({ user }) {
   const [route, setRoute] = useState(readRoute);
   const [status, setStatus] = useState(null);
   const [profiles, setProfiles] = useState(null);
@@ -96,16 +108,21 @@ export default function App() {
   useEffect(() => {
     if (!searching) return;
     const id = current.current;
+    let fit = 0;
     const timer = setInterval(async () => {
       if (document.hidden) return;
       try {
         const d = await api(`/profiles/${id}/discovery`);
         if (current.current !== id) return;
-        if (d.status === "running") return setDiscovery(d);
+        if (d.status === "running") {
+          if (d.result.matches === fit) return setDiscovery(d);
+          fit = d.result.matches; // more jobs have been scored, so show them already
+          return await refresh();
+        }
         await refresh();
         setToast(d.status === "done" ? { text: `Search finished. ${plural(d.result.matches, "job")} fit you.` } : { text: d.step, error: true });
       } catch { /* Scout may be restarting; try again next time */ }
-    }, 3000);
+    }, 2000);
     return () => clearInterval(timer);
   }, [searching, refresh]);
 
@@ -157,14 +174,16 @@ export default function App() {
     }, (r) => `${plural(r.scored, "job")} scored, ${r.already_scored} already up to date.`),
   }), [run, refresh, loadProfiles]);
 
+  const signOut = () => run("sign-out", async () => { await api("/auth/sign-out", { method: "POST" }); signedOut(); });
+
   const scout = {
-    status, profiles, profileId, profile, tracker, discovery, busy, results, route,
+    user, signOut, status, profiles, profileId, profile, tracker, discovery, busy, results, route,
     run, read, refresh, selectProfile, loadProfiles, confirm, notify: (text) => setToast({ text }), ...actions,
   };
 
   const [name = "overview", arg] = route;
   const isDoc = name === "cv" || name === "letter";
-  const active = isDoc ? "applications" : PAGES[name] ? name : "overview";
+  const active = isDoc ? "applications" : name === "review" ? "emails" : PAGES[name] && (name !== "people" || user.owner) ? name : "overview";
   const Current = PAGES[active][1];
   const ready = status && profiles && (!profiles.length || (profile && tracker));
 
@@ -172,6 +191,7 @@ export default function App() {
   if (loadError) content = <Note strong><p>{loadError}</p><button type="button" onClick={start}>Try again</button></Note>;
   else if (!ready) content = <Loading />;
   else if (isDoc && arg) content = <DocumentPage key={name + arg} kind={name} id={arg} />;
+  else if (name === "review" && arg && profile) content = <Review key={arg} id={arg} />;
   else if (!profile && NEEDS_PROFILE.includes(active)) content = <Overview />;
   else content = <Current key={profileId} />;
 
@@ -182,15 +202,18 @@ export default function App() {
         <aside>
           <a className="brand" href="#/overview">Scout</a>
           <nav aria-label="Main">
-            {Object.entries(PAGES).map(([key, [label]]) => (
+            {Object.entries(PAGES).filter(([key]) => key !== "people" || user.owner).map(([key, [label]]) => (
               <a key={key} href={`#/${key}`} aria-current={active === key ? "page" : undefined}>
-                {label}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[key]} /></svg>
+                <span className="grow">{label}</span>
                 {key === "emails" && status?.review_queue > 0 && <span className="count" aria-label={`${status.review_queue} to review`}>{status.review_queue}</span>}
               </a>
             ))}
           </nav>
           {status && (
             <div className="side-status">
+              <div className="side-user"><span className="grow" title={user.email}>{user.name}</span>
+                <TaskButton task="sign-out" className="small" busyLabel="Signing out…" onClick={signOut}>Sign out</TaskButton></div>
               {profiles?.length > 1 && (
                 <label>CV in use
                   <select value={profileId || ""} onChange={(e) => run("switch", () => selectProfile(e.target.value))}>
@@ -198,9 +221,9 @@ export default function App() {
                   </select>
                 </label>
               )}
-              <div>{status.gmail.connected ? "Gmail connected" : <a href="/gmail/connect" target="_blank" rel="noreferrer">Connect Gmail</a>}</div>
+              <div>{status.gmail.connected ? "Gmail connected" : <a className="button" href="/gmail/connect" target="_blank" rel="noreferrer">Connect Gmail</a>}</div>
               {status.paused && <div><a href="#/settings"><strong>Sending is paused</strong></a></div>}
-              <div>{status.auto_send ? <strong>Auto-send is on</strong> : "You approve every email"}</div>
+              <div>{status.auto_send ? <strong>Auto-send is on</strong> : TIER[status.tier]}</div>
               <div>{status.sends_today} of {status.max_sends_per_day} sent in 24 hours</div>
             </div>
           )}

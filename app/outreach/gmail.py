@@ -22,6 +22,8 @@ import time
 from email.message import EmailMessage
 from pathlib import Path
 
+from app import trace, who
+
 SCOPES = ["https://www.googleapis.com/auth/gmail.compose"]
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
 PENDING_TTL = 600  # seconds a sign-in may take before it has to start again
@@ -40,7 +42,24 @@ def client_secret_path() -> Path:
 
 
 def token_path() -> Path:
-    return Path(os.getenv("GMAIL_TOKEN_FILE", "data/gmail_token.json"))
+    """Where the sign-in of whoever this is being done for is kept: one file each."""
+    old = Path(os.getenv("GMAIL_TOKEN_FILE", "data/gmail_token.json"))
+    return old.parent / "gmail_tokens" / f"{who.me()}.json" if who.me() else old
+
+
+def claim_token(user_id: str) -> None:
+    """The Gmail connected before Scout had accounts goes to the account that takes over the rest."""
+    with who.acting_as(""):
+        old = token_path()
+    with who.acting_as(user_id):
+        new = token_path()
+    if old.exists():
+        new.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(old, new)
+
+
+def forget_token() -> None:
+    token_path().unlink(missing_ok=True)
 
 
 def redirect_uri() -> str:
@@ -66,8 +85,8 @@ def _flow(**kwargs):
     return Flow.from_client_config(config, SCOPES, redirect_uri=redirect_uri(), **kwargs)
 
 
-# state -> (PKCE code verifier, created at). In memory: a sign-in must finish in the same app run.
-_pending: dict[str, tuple[str, float]] = {}
+# state -> (PKCE code verifier, created at, whose sign-in it is). In memory: a sign-in must finish in the same app run.
+_pending: dict[str, tuple[str, float, str]] = {}
 _lock = threading.Lock()
 
 
@@ -78,10 +97,10 @@ def start_web_auth() -> str:
     url, _ = flow.authorization_url(state=state, prompt="consent", access_type="offline")
     now = time.time()
     with _lock:
-        for s, (_, created) in list(_pending.items()):
+        for s, (_, created, _user) in list(_pending.items()):
             if now - created > PENDING_TTL:
                 del _pending[s]
-        _pending[state] = (flow.code_verifier, now)
+        _pending[state] = (flow.code_verifier, now, who.me())
     return url
 
 
@@ -89,7 +108,7 @@ def finish_web_auth(*, state: str, code: str) -> str:
     """Complete sign-in from Google's redirect. Saves the token and returns the connected address."""
     with _lock:
         entry = _pending.pop(state, None)
-    if entry is None or time.time() - entry[1] > PENDING_TTL:
+    if entry is None or time.time() - entry[1] > PENDING_TTL or entry[2] != who.me():
         raise GmailAuthError("This sign-in link has expired or was already used. Start again at /gmail/connect.")
     flow = _flow(state=state, code_verifier=entry[0], autogenerate_code_verifier=False)
     try:
@@ -117,18 +136,18 @@ def credentials():
 
     path = token_path()
     if not path.exists():
-        raise GmailNotConnected("Gmail isn't connected yet. Open http://localhost:8000/gmail/connect to connect it.")
+        raise GmailNotConnected("Gmail isn't connected yet. Connect it in Settings.")
     creds = Credentials.from_authorized_user_file(str(path), SCOPES)
     if not creds.valid:
         if not creds.refresh_token:
-            raise GmailNotConnected("Gmail sign-in has no refresh token. Open http://localhost:8000/gmail/connect to connect again.")
+            raise GmailNotConnected("Gmail sign-in has no refresh token. Connect it again in Settings.")
         try:
             creds.refresh(Request())
         except RefreshError as exc:
             # Apps in Google's "Testing" mode get refresh tokens that expire after 7 days.
             raise GmailNotConnected(
                 "Gmail sign-in has expired (apps in Testing mode must sign in again every 7 days). "
-                "Open http://localhost:8000/gmail/connect to sign in again."
+                "Connect it again in Settings."
             ) from exc
         _save(creds)
     return creds
@@ -172,7 +191,9 @@ def build_message(*, to: str, subject: str, body: str, sender: str | None = None
 def create_draft(*, to: str, subject: str, body: str, attachments: list[tuple[str, bytes, str]] | None = None) -> str:
     """Create a Gmail draft. Returns the draft id."""
     raw = build_message(to=to, subject=subject, body=body, attachments=attachments)
-    return _check(_session().post(f"{API}/drafts", json={"message": {"raw": raw}}, timeout=60))["id"]
+    draft_id = _check(_session().post(f"{API}/drafts", json={"message": {"raw": raw}}, timeout=60))["id"]
+    trace.record("gmail", "Made a Gmail draft")
+    return draft_id
 
 
 def send_draft(draft_id: str) -> str:
@@ -189,7 +210,9 @@ def send_draft_checked(draft_id: str) -> str:
     response = _session().post(f"{API}/drafts/send", json={"id": draft_id}, timeout=60)
     if response.status_code == 404:
         raise DraftGone(draft_id)
-    return _check(response)["id"]
+    message_id = _check(response)["id"]
+    trace.record("gmail", "Sent an email")
+    return message_id
 
 
 def delete_draft(draft_id: str) -> bool:

@@ -8,7 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import audit, settings_store
+from app import audit, latex, owner, settings_store, trace, who
 from app.companies import service as lists
 from app.config import get_gemini_models, get_settings
 from app.deps import get_conn
@@ -20,7 +20,7 @@ from app.tracker import service
 from app.tracker.service import Outcome, Tracker
 
 router = APIRouter(tags=["tracker"])
-DASHBOARD = Path(__file__).resolve().parent.parent / "static" / "dashboard.html"  # used until the React app is built
+DASHBOARD = Path(__file__).resolve().parent.parent / "static" / "dashboard.html"  # says how to build the React app
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 # Set here because Windows can report the wrong type for .js, which browsers then refuse to run.
 ASSET_TYPES = {".js": "text/javascript", ".css": "text/css"}
@@ -81,9 +81,21 @@ def put_settings(body: AppSettings, conn: sqlite3.Connection = Depends(get_conn)
     changes = body.model_dump(exclude_unset=True)  # so changing one setting leaves the others alone
     if changes.get("paused") is False:
         changes["pause_reason"] = None
+    if "tier" in changes:
+        changes["auto_send"] = changes["tier"] == 4
+    elif "auto_send" in changes:
+        before = settings_store.get(conn).tier
+        changes["tier"] = 4 if changes["auto_send"] else 2 if before == 4 else before
     saved = settings_store.put(conn, settings_store.get(conn).model_copy(update=changes))
     audit.record(conn, None, "Changed settings", ", ".join(f"{k}: {v}" for k, v in changes.items()))
     return saved
+
+
+@router.get("/usage", summary="Gemini calls and tokens used, your limits, and the latest calls Scout made")
+def usage(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    s = settings_store.get(conn)
+    return {**trace.usage(conn), "daily_token_limit": s.daily_token_limit, "monthly_token_limit": s.monthly_token_limit, "owner_daily_cap": owner.person_cap(conn),
+            "calls": trace.recent(conn)}
 
 
 @router.get("/status", summary="Is everything Scout needs set up and working?")
@@ -93,18 +105,20 @@ async def status(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     except Exception as exc:  # network trouble shouldn't break the dashboard
         mail = {"connected": False, "detail": f"Couldn't check Gmail: {exc}"}
     jobs = conn.execute("SELECT COUNT(*) AS n, MAX(last_seen) AS last FROM jobs").fetchone()
-    running = [r["id"] for r in conn.execute("SELECT id FROM company_lists") if lists.is_running(r["id"])]
+    running = [r["id"] for r in conn.execute("SELECT id FROM company_lists WHERE profile_id IN (SELECT id FROM profiles WHERE user_id = ?)", (who.me(),)) if lists.is_running(r["id"])]
     return {
         "gemini": {"configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
                    "models": get_gemini_models()},
         "gmail": mail,
+        "latex": latex.engine() is not None,
+        "tier": settings_store.get(conn).tier,
         "auto_send": settings_store.get(conn).auto_send,
         "paused": settings_store.get(conn).paused,
         "pause_reason": settings_store.get(conn).pause_reason,
         "sends_today": outreach_repo.sent_in_last_day(conn),
         "max_sends_per_day": get_settings().max_sends_per_day,
         "jobs": {"stored": jobs["n"], "last_refreshed": jobs["last"]},
-        "review_queue": conn.execute("SELECT COUNT(*) FROM outreach WHERE status = 'draft'").fetchone()[0],
-        "do_not_contact": conn.execute("SELECT COUNT(*) FROM do_not_contact").fetchone()[0],
+        "review_queue": conn.execute("SELECT COUNT(*) FROM outreach WHERE status = 'draft' AND profile_id IN (SELECT id FROM profiles WHERE user_id = ?)", (who.me(),)).fetchone()[0],
+        "do_not_contact": conn.execute("SELECT COUNT(*) FROM do_not_contact WHERE user_id = ?", (who.me(),)).fetchone()[0],
         "company_lists_running": running,
     }

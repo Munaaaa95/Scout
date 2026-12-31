@@ -14,6 +14,9 @@ client_secret*.json
 node_modules/
 frontend/dist/
 
+# Programs Scout uses, such as tectonic (LaTeX)
+tools/
+
 # Local data (uploaded CVs, SQLite database)
 data/
 

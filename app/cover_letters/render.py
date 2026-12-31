@@ -1,6 +1,7 @@
 """Render a cover letter in the same LaTeX layout and font as the CV (the CV rules ask for matching)."""
 
 from app import documents as d
+from app import latex
 from app.cover_letters.models import CoverLetter
 from app.tailoring.render import MEDIA_TYPES  # noqa: F401  (re-exported for the router)
 
@@ -33,7 +34,7 @@ def render_html(letter: CoverLetter) -> str:
 
 
 def render_pdf(letter: CoverLetter) -> bytes:
-    return d.html_to_pdf(render_html(letter))
+    return latex.compile(render_tex(letter)) or d.html_to_pdf(render_html(letter))
 
 
 def render_tex(letter: CoverLetter) -> str:

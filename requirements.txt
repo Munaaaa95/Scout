@@ -4,6 +4,7 @@ anthropic==2.15.0
 anyio==4.16.0
 click==8.5.1
 colorama==0.4.6
+dnspython==2.9.2
 docstring_parser==0.18.0
 et_xmlfile==2.0.0
 fastapi==0.165.0

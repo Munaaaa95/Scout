@@ -1,6 +1,8 @@
 from html import escape
 
-from fastapi import APIRouter
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -24,7 +26,12 @@ async def status() -> dict:
 
 
 @router.get("/connect", summary="Open this in a browser to connect Gmail", response_class=RedirectResponse)
-async def connect():
+async def connect(request: Request):
+    # Google sends people back to one address. A browser counts localhost and 127.0.0.1 as different sites, so
+    # someone signed in on the other one would come back signed out.
+    back, local = urlsplit(gmail.redirect_uri()), {"localhost", "127.0.0.1"}
+    if request.url.hostname in local and back.hostname in local and request.url.hostname != back.hostname:
+        return _page("Use Scout's other address", f"To connect Gmail, open Scout at {back.scheme}://{back.netloc}/ , sign in there, and connect it from that page.", 400)
     try:
         url = await run_in_threadpool(gmail.start_web_auth)
     except gmail.GmailAuthError as exc:

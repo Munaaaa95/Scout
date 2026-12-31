@@ -3,7 +3,7 @@ import { go } from "../App.jsx";
 import { day, plural } from "../api.js";
 import { useScout } from "../context.js";
 import SearchPanel from "../SearchPanel.jsx";
-import { Note, Page, StageBadge } from "../ui.jsx";
+import { ButtonLink, External, Note, Page, StageBadge } from "../ui.jsx";
 import UploadCv from "../UploadCv.jsx";
 
 const GROUPS = [
@@ -16,11 +16,12 @@ const GROUPS = [
 ];
 
 export default function Overview() {
-  const { profile, tracker } = useScout();
+  const { profile, tracker, status } = useScout();
   const [replacing, setReplacing] = useState(false);
   if (!profile) return <Welcome />;
   const cv = profile.profile;
   const due = tracker.rows.filter((r) => r.follow_up_due);
+  const drafts = tracker.rows.filter((r) => r.email_status === "draft");
   const first = cv.full_name.split(" ")[0].toLowerCase().replace(/^./, (c) => c.toUpperCase());
   return (
     <Page title={`Hello, ${first}`} intro="Here's where your job search stands.">
@@ -28,6 +29,18 @@ export default function Overview() {
         <Note strong><strong>Check what Scout read from your CV.</strong> Nothing is searched or written until you confirm it's right.
           <div className="row gap-top"><button type="button" className="primary" onClick={() => go("profile")}>Check my details</button></div></Note>
       )}
+      {drafts.length > 0 && (
+        <section className="panel">
+          <div className="section-head"><h2>Waiting for you</h2><ButtonLink href="#/emails">All emails</ButtonLink></div>
+          <ul className="plain-list">{drafts.slice(0, 4).map((r) => <li key={r.target}><span><strong>{r.company || "Unknown company"}</strong> {r.title} <span className="muted">{r.email_to || "Needs a recipient"}</span></span><ButtonLink primary href={`#/review/${r.outreach_id}`}>Review</ButtonLink></li>)}</ul>
+        </section>
+      )}
+      {!status.gmail.connected && status.tier > 1 && tracker.rows.some((r) => r.email_status === "approved") && (
+        <Note strong><strong>Gmail isn't connected,</strong> so approved emails can't go out.<div className="row gap-top"><ButtonLink primary href="/gmail/connect" target="_blank" rel="noreferrer">Connect Gmail</ButtonLink></div></Note>
+      )}
+      <section className="panel"><div className="section-head">
+        <div><h2>Have someone's email address?</h2><p className="muted">You don't need a posting. Tell Scout who they are and it drafts the email.</p></div>
+        <ButtonLink href="#/write">Email a company</ButtonLink></div></section>
       <SearchPanel key={profile.id + profile.updated_at} />
       <section className="panel">
         <div className="section-head">
@@ -42,7 +55,7 @@ export default function Overview() {
       {due.length > 0 && (
         <section>
           <h2>Ready to follow up</h2>
-          <ul className="plain-list">{due.map((r) => <li key={r.target}><span><strong>{r.company}</strong> {r.title} <span className="muted">Emailed {day(r.sent_at)}, no reply recorded</span></span><a href={`#/emails/${r.outreach_id}`}>Follow up</a></li>)}</ul>
+          <ul className="plain-list">{due.map((r) => <li key={r.target}><span><strong>{r.company}</strong> {r.title} <span className="muted">Emailed {day(r.sent_at)}, no reply recorded</span></span><ButtonLink href={`#/emails/${r.outreach_id}`}>Follow up</ButtonLink></li>)}</ul>
         </section>
       )}
       {tracker.rows.length > 0 && <>
@@ -50,9 +63,9 @@ export default function Overview() {
           {GROUPS.map(([label, stages]) => <div key={label}><dt>{label}</dt><dd>{stages.reduce((n, s) => n + (tracker.counts[s] || 0), 0)}</dd></div>)}
         </dl>
         <section>
-          <div className="section-head"><h2>Latest activity</h2><a href="#/applications">All applications</a></div>
+          <div className="section-head"><h2>Latest activity</h2><ButtonLink href="#/applications">All applications</ButtonLink></div>
           <ul className="plain-list">
-            {tracker.rows.slice(0, 5).map((r) => <li key={r.target}><span><strong>{r.company || "Unknown company"}</strong> {r.title}</span><StageBadge row={r} /></li>)}
+            {tracker.rows.slice(0, 5).map((r) => <li key={r.target}><span><strong>{r.company || "Unknown company"}</strong> {r.title}</span><span className="row"><StageBadge row={r} /><External button href={r.url}>{r.kind === "job" ? "View job" : "Website"}</External></span></li>)}
           </ul>
         </section>
       </>}

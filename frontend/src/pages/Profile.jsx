@@ -2,11 +2,11 @@ import { useState } from "react";
 import { go } from "../App.jsx";
 import { api, plural, splitList } from "../api.js";
 import { useScout } from "../context.js";
-import { Empty, External, Field, Note, Page, TaskButton } from "../ui.jsx";
+import { ButtonLink, Downloads, Empty, External, FactId, Field, Note, Page, RequiredKey, TaskButton } from "../ui.jsx";
 import { JOB_TYPES } from "../SearchPanel.jsx";
 import UploadCv from "../UploadCv.jsx";
 
-const TABS = { details: "CV details", preferences: "What you want and your story", portfolio: "Portfolio" };
+const TABS = { details: "CV details", preferences: "What you want", portfolio: "Portfolio" };
 
 export default function Profile() {
   const { profile, route } = useScout();
@@ -27,6 +27,7 @@ export default function Profile() {
   );
 }
 
+const SIZES = ["Small (under 50)", "Medium (50 to 250)", "Large (over 250)"];
 const lines = (text) => text.split("\n").map((s) => s.trim()).filter(Boolean);
 const clean = (item) => Object.fromEntries(Object.entries(item).map(([k, v]) => [k, typeof v === "string" ? v.trim() || null : v]));
 
@@ -39,8 +40,8 @@ function Details() {
     experience: profile.profile.experience.map((x) => ({ ...x, highlights: x.highlights.join("\n") })),
   }));
   const set = (key) => (value) => setCv((old) => ({ ...old, [key]: value }));
-  const text = (key, label, props) => <Field label={label} {...props}><input value={cv[key] || ""} onChange={(e) => set(key)(e.target.value)} /></Field>;
-  const area = (key, label, hint, rows = 3) => <Field wide label={label} hint={hint}><textarea rows={rows} value={cv[key] || ""} onChange={(e) => set(key)(e.target.value)} /></Field>;
+  const text = (key, label, props) => <Field label={label} {...props}><input type={key === "email" ? "email" : "text"} value={cv[key] || ""} onChange={(e) => set(key)(e.target.value)} /></Field>;
+  const area = (key, label, hint, required) => <Field wide label={label} hint={hint} required={required}><textarea rows={3} value={cv[key] || ""} onChange={(e) => set(key)(e.target.value)} /></Field>;
   const save = (e) => {
     e.preventDefault();
     run("save-cv", async () => {
@@ -57,17 +58,23 @@ function Details() {
   };
   return (
     <form onSubmit={save}>
-      <section className="panel"><h2>About you</h2><div className="form-grid">
-        <Field label="Full name"><input required value={cv.full_name} onChange={(e) => set("full_name")(e.target.value)} /></Field>
-        {text("headline", "Headline")}{text("email", "Email")}{text("phone", "Phone")}{text("location", "Location")}
+      <section className="panel section-head"><div><h2>Download your CV</h2><p className="muted">Your saved details in Scout's LaTeX layout. For a version tailored to a job, choose Tailor CV on that job.</p></div><Downloads kind="profile" id={profile.id} /></section>
+      <section className="panel"><h2>About you</h2><RequiredKey /><div className="form-grid">
+        <Field required label="Full name"><input value={cv.full_name} onChange={(e) => set("full_name")(e.target.value)} /></Field>
+        {text("headline", "Headline")}{text("email", "Email", { required: true })}{text("phone", "Phone", { required: true })}{text("location", "Location")}
         {area("summary", "Summary")}
-        {area("skills", "Skills", "Separate with commas. Scout never adds a skill that isn't here.")}
+        {area("skills", "Skills", "Separate with commas. Scout never adds a skill that isn't here.", true)}
         {area("links", "Links", "One per line.")}
       </div></section>
       <Entries title="Experience" one="role" items={cv.experience} onChange={set("experience")} blank={{ title: "", company: "", is_current: false, highlights: "" }}
-        fields={[["title", "Job title", "required"], ["company", "Company", "required"], ["location", "Location"], ["start_date", "Start"], ["end_date", "End"], ["is_current", "I work here now", "check"], ["highlights", "What you did, one per line", "area"]]} />
+        fields={[["title", "Job title", "required"], ["company", "Company", "required"], ["location", "Location"], ["start_date", "Start date", "required"], ["end_date", "End date", "end"], ["is_current", "I work here now", "check"], ["highlights", "What you did, one per line", "area"]]} />
+      <details className="panel add-job"><summary>How Scout refers to your achievements</summary>
+        <p className="muted">Each saved line has its own id. Tailored CVs and emails point back to these, so you can check where a claim came from.</p>
+        {profile.profile.experience.map((x, i) => <div key={i}><p><strong>{x.title}</strong>, {x.company}</p>
+          <ul>{x.highlights.map((h, n) => <li key={n}><FactId>{profile.fact_ids.experience[i]?.achievements[n]}</FactId> {h}</li>)}</ul></div>)}
+      </details>
       <Entries title="Education" one="school" items={cv.education} onChange={set("education")} blank={{ institution: "" }}
-        fields={[["institution", "Institution", "required"], ["qualification", "Qualification"], ["start_date", "Start"], ["end_date", "End"], ["grade", "Grade"]]} />
+        fields={[["institution", "Institution", "required"], ["qualification", "Qualification", "required"], ["start_date", "Start date", "required"], ["end_date", "End date, or when you expect to finish", "required"], ["grade", "Grade"]]} />
       <Entries title="Projects" one="project" items={cv.projects} onChange={set("projects")} blank={{ name: "" }}
         fields={[["name", "Name", "required"], ["link", "Link"], ["description", "Description", "area"]]} />
       <section className="panel"><h2>Extras</h2><div className="form-grid">
@@ -84,16 +91,16 @@ function Entries({ title, one, items, onChange, fields, blank }) {
   return (
     <section className="panel">
       <div className="section-head"><h2>{title}</h2><button type="button" onClick={() => onChange([...items, { ...blank }])}>Add {one}</button></div>
-      {!items.length && <p className="muted">None listed.</p>}
+      {!items.length && <p className="muted">{title === "Projects" ? "None listed." : "None listed. Add at least one job or school."}</p>}
       {items.map((item, i) => (
         <fieldset key={i} className="entry">
           <legend className="sr">{title} {i + 1}</legend>
           <div className="form-grid">
             {fields.map(([key, label, type]) => type === "check"
-              ? <label key={key} className="check"><input type="checkbox" checked={Boolean(item[key])} onChange={(e) => set(i, key, e.target.checked)} /> {label}</label>
-              : <Field key={key} label={label} wide={type === "area"}>{type === "area"
+              ? <label key={key} className="check"><input type="checkbox" checked={Boolean(item[key])} onChange={(e) => onChange(items.map((x, n) => (n === i ? { ...x, [key]: e.target.checked, ...(e.target.checked && { end_date: "" }) } : x)))} /> {label}</label>
+              : <Field key={key} label={label} wide={type === "area"} required={type === "required" || (type === "end" && !item.is_current)}>{type === "area"
                 ? <textarea rows={4} value={item[key] || ""} onChange={(e) => set(i, key, e.target.value)} />
-                : <input required={type === "required"} value={item[key] || ""} onChange={(e) => set(i, key, e.target.value)} />}</Field>)}
+                : <input disabled={type === "end" && item.is_current} placeholder={type === "end" && item.is_current ? "Present" : undefined} value={item[key] || ""} onChange={(e) => set(i, key, e.target.value)} />}</Field>)}
           </div>
           <button type="button" className="quiet" onClick={() => onChange(items.filter((_, n) => n !== i))}>Remove this {one}</button>
         </fieldset>
@@ -109,9 +116,11 @@ function Preferences() {
     target_roles: p.target_roles.join(", "), locations: p.locations.join(", "), remote: p.remote == null ? "" : String(p.remote),
     min_salary: p.min_salary ?? "", salary_currency: p.salary_currency || "NGN", notes: p.notes || "",
     excluded_industries: p.excluded_industries.join(", "), availability: p.availability || "", work_authorization: p.work_authorization || "",
-    journey: p.journey || "", voice_sample: p.voice_sample || "",
+    personal_details: p.cv_conventions.personal_details.join("\n"), referees: p.cv_conventions.referees, referee_list: p.cv_conventions.referee_list.join("\n"),
   });
   const [types, setTypes] = useState(p.job_types);
+  const [sizes, setSizes] = useState(p.company_sizes);
+  const flip = (list, set, x) => set(list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
   const on = (key) => ({ value: f[key], onChange: (e) => setF({ ...f, [key]: e.target.value }) });
   const save = (e) => {
     e.preventDefault();
@@ -120,32 +129,40 @@ function Preferences() {
       await api(`/profiles/${profile.id}/preferences`, { method: "PUT", json: {
         ...p, target_roles: splitList(f.target_roles), locations: splitList(f.locations), remote: f.remote === "" ? null : f.remote === "true",
         min_salary: salary, salary_currency: salary == null ? null : f.salary_currency.trim() || null, notes: f.notes.trim() || null,
-        job_types: types, excluded_industries: splitList(f.excluded_industries), availability: f.availability.trim() || null,
-        work_authorization: f.work_authorization.trim() || null, journey: f.journey.trim() || null, voice_sample: f.voice_sample.trim() || null,
+        job_types: types, company_sizes: sizes,
+        cv_conventions: { personal_details: lines(f.personal_details), referees: f.referees, referee_list: lines(f.referee_list) }, excluded_industries: splitList(f.excluded_industries), availability: f.availability.trim() || null,
+        work_authorization: f.work_authorization.trim() || null,
       } });
       await refresh();
     }, "Saved.");
   };
   return (
     <form onSubmit={save}>
-      <section className="panel"><h2>What you want</h2><div className="form-grid">
-        <Field wide label="Roles you want" hint="Separate with commas."><input placeholder="Backend Engineer, Python Developer" {...on("target_roles")} /></Field>
+      <section className="panel"><h2>What you want</h2><RequiredKey /><div className="form-grid">
+        <Field wide required={!types.length || types.some((t) => t !== "SIWES" && t !== "Internships")} label="Roles you want" hint="Separate with commas. Optional if you only want SIWES or internships."><input placeholder="Backend Engineer, Python Developer" {...on("target_roles")} /></Field>
         <Field label="Locations" hint="Separate with commas."><input placeholder="Lagos, Abuja" {...on("locations")} /></Field>
         <Field label="Remote work"><select {...on("remote")}><option value="">No preference</option><option value="true">Yes, I'd like remote</option><option value="false">No remote jobs</option></select></Field>
         <Field label="Lowest salary (optional)"><input type="number" min="0" step="1" {...on("min_salary")} /></Field>
         <Field label="Currency"><input maxLength={10} {...on("salary_currency")} /></Field>
         <fieldset className="wide"><legend className="label">Type of work</legend><div className="row">
-          {JOB_TYPES.map((t) => <label key={t} className="check"><input type="checkbox" checked={types.includes(t)} onChange={() => setTypes(types.includes(t) ? types.filter((x) => x !== t) : [...types, t])} /> {t}</label>)}
+          {JOB_TYPES.map((t) => <label key={t} className="check"><input type="checkbox" checked={types.includes(t)} onChange={() => flip(types, setTypes, t)} /> {t}</label>)}
         </div></fieldset>
+        <fieldset className="wide"><legend className="label">Company size</legend><div className="row">
+          {SIZES.map((s) => <label key={s} className="check"><input type="checkbox" checked={sizes.includes(s)} onChange={() => flip(sizes, setSizes, s)} /> {s}</label>)}
+        </div><span className="hint">Leave empty for any. Few postings give a size, so Scout only uses it when one does.</span></fieldset>
         <Field label="Industries to avoid" hint="Separate with commas."><input {...on("excluded_industries")} /></Field>
         <Field label="When you can start"><input maxLength={200} placeholder="June 2027" {...on("availability")} /></Field>
         <Field label="Work authorization"><input maxLength={200} placeholder="Nigerian citizen" {...on("work_authorization")} /></Field>
         <Field wide label="Anything else"><textarea rows={2} maxLength={2000} {...on("notes")} /></Field>
       </div></section>
-      <section className="panel"><h2>Your story</h2><div className="form-grid">
-        <Field wide label="Your path so far" hint="What you focus on, how you got here and what you're proud of. Scout may use this as fact, so keep it true."><textarea rows={6} maxLength={4000} {...on("journey")} /></Field>
-        <Field wide label="Something you've written (optional)" hint="An email or a few paragraphs. Scout matches your tone and takes no facts from it."><textarea rows={5} maxLength={4000} {...on("voice_sample")} /></Field>
-      </div></section>
+      <section className="panel section-head"><div><h2>Your story</h2><p className="muted">What you've built, run and achieved, in your own words.</p></div><ButtonLink href="#/pitch">{p.journey ? "Edit my pitch" : "Pitch yourself"}</ButtonLink></section>
+      <section className="panel"><h2>CV conventions</h2>
+        <p className="muted">What employers expect differs by country. Most guidance says to leave these out unless they're asked for, so they're off until you add them. They go straight onto your CV and aren't sent to Gemini.</p>
+        <div className="form-grid">
+          <Field wide label="Personal details to show" hint="One per line, up to 8. For example: Date of birth: 4 May 2004"><textarea rows={3} {...on("personal_details")} /></Field>
+          <Field label="Referees"><select {...on("referees")}><option value="none">Don't mention</option><option value="on_request">Available on request</option><option value="listed">List them</option></select></Field>
+          {f.referees === "listed" && <Field wide required label="Your referees" hint="One per line, up to 4: name, title and contact. Ask them first."><textarea rows={3} {...on("referee_list")} /></Field>}
+        </div></section>
       <div className="row bar"><TaskButton task="save-prefs" type="submit" className="primary" busyLabel="Saving…">Save</TaskButton></div>
     </form>
   );
