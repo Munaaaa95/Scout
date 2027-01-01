@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI
 
-from app import accounts, owner, trace
+from app import accounts, backup, owner, trace
 from app.config import get_settings
 from app.db import connect
 from app.jobs.router import router as jobs_router
@@ -34,8 +34,9 @@ async def lifespan(app: FastAPI):
     company_lists.resume_all(app.state.db)  # finish lists interrupted by a restart
     retries = asyncio.create_task(queue.retry_forever(app.state.db))
     daily = asyncio.create_task(discovery.daily_forever(app.state.db))
+    backups = asyncio.create_task(backup.daily_forever(app.state.db_path))
     yield
-    for loop in (daily, retries):
+    for loop in (daily, retries, backups):
         loop.cancel()
         with suppress(asyncio.CancelledError):
             await loop

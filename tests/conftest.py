@@ -35,8 +35,9 @@ def no_mail(monkeypatch):
     """Nor send real email, whatever .env says."""
     from app import accounts
 
-    for name in ("SCOUT_SMTP_HOST", "SCOUT_OWNER_EMAIL", "SCOUT_PUBLIC_URL"):
+    for name in ("SCOUT_SMTP_HOST", "SCOUT_OWNER_EMAIL", "SCOUT_PUBLIC_URL"):  # .env may be set up for hosting
         monkeypatch.setenv(name, "")
+    monkeypatch.setenv("GMAIL_REDIRECT_URI", "http://localhost:8000/gmail/oauth/callback")
     accounts._failures.clear()
 
 

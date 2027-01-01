@@ -101,8 +101,9 @@ export const Downloads = ({ kind, id }) => {
   const base = { cv: `/tailored-cvs/${id}`, letter: `/cover-letters/${id}`, profile: `/profiles/${id}/cv` }[kind];
   return (
     <span className="downloads">
-      {[["pdf", "PDF"], ["docx", "Word"], ["tex", "LaTeX"]].map(([ext, name]) => (
-        <a key={ext} className="button small" href={`${base}/${ext}`} download aria-label={`Download ${kind === "letter" ? "cover letter" : "CV"} as ${name}`}>{name}</a>
+      {[["pdf", "PDF"], ["docx", "Word"], ["tex", "LaTeX code (.tex)"]].map(([ext, name]) => (
+        <a key={ext} className="button small" href={`${base}/${ext}`} download title={ext === "tex" ? "The code behind the document, to edit in Overleaf. To send or print it, download the PDF or Word file." : undefined}
+          aria-label={`Download ${kind === "letter" ? "cover letter" : "CV"} as ${name}`}>{name}</a>
       ))}
     </span>
   );

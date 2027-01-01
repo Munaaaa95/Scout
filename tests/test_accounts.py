@@ -226,11 +226,13 @@ def test_each_account_connects_its_own_gmail(client, bob, tmp_path, monkeypatch)
     assert bob.get("/gmail/oauth/callback?state=s1&code=c").status_code == 400
 
 
-def test_gmail_connect_points_to_the_address_google_returns_to(client):
+def test_gmail_connect_points_to_the_address_google_returns_to(client, monkeypatch):
     c = TestClient(client.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 1))
     c.post("/auth/sign-in", json=LOGIN)
     res = c.get("/gmail/connect", follow_redirects=False)
     assert res.status_code == 400 and "http://localhost:8000/" in res.text
+    monkeypatch.setenv("GMAIL_REDIRECT_URI", "https://scout.example.com/gmail/oauth/callback")  # hosted, opened locally
+    assert "https://scout.example.com/" in c.get("/gmail/connect", follow_redirects=False).text
 
 
 # ---------- what was here before accounts ----------

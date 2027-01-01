@@ -58,7 +58,7 @@ function Details() {
   };
   return (
     <form onSubmit={save}>
-      <section className="panel section-head"><div><h2>Download your CV</h2><p className="muted">Your saved details in Scout's LaTeX layout. For a version tailored to a job, choose Tailor CV on that job.</p></div><Downloads kind="profile" id={profile.id} /></section>
+      <section className="panel section-head"><div><h2>Download your CV</h2><p className="muted">Your saved details as a finished CV, in PDF or Word. The LaTeX code is for editing it yourself, for example in Overleaf. For a version tailored to a job, choose Tailor CV on that job.</p></div><Downloads kind="profile" id={profile.id} /></section>
       <section className="panel"><h2>About you</h2><RequiredKey /><div className="form-grid">
         <Field required label="Full name"><input value={cv.full_name} onChange={(e) => set("full_name")(e.target.value)} /></Field>
         {text("headline", "Headline")}{text("email", "Email", { required: true })}{text("phone", "Phone", { required: true })}{text("location", "Location")}

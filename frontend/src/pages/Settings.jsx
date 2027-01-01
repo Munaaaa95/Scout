@@ -22,7 +22,7 @@ export default function Settings() {
           <li><span><strong>Gmail</strong> <span className="muted">{status.gmail.connected ? status.gmail.email : status.gmail.detail}</span></span>
             <ButtonLink primary={!status.gmail.connected} href="/gmail/connect" target="_blank" rel="noreferrer">{status.gmail.connected ? "Connect again" : "Connect Gmail"}</ButtonLink></li>
           <li><span><strong>Gemini</strong> <span className="muted">{status.gemini.configured ? "API key added" : "Add GEMINI_API_KEY to the .env file, then restart Scout"}</span></span></li>
-          <li><span><strong>LaTeX</strong> <span className="muted">{status.latex ? "Installed. Your PDFs are made with it." : "Not installed, so Scout draws PDFs in the same layout itself. The LaTeX download still works on Overleaf."}</span></span></li>
+          <li><span><strong>LaTeX</strong> <span className="muted">{status.latex ? "Installed. Your PDFs are made with it." : "Not installed, so Scout draws PDFs in the same layout itself. The LaTeX code download still works on Overleaf."}</span></span></li>
         </ul>
         <button type="button" onClick={() => run("check", refresh, "Checked.")}>Check again</button>
       </section>
@@ -109,7 +109,7 @@ function YourData() {
   const { profile, run, read, confirm, loadProfiles } = useScout();
   const [items, setItems] = useState(null);
   const remove = async () => {
-    if (!await confirm("Delete this profile?", `This permanently deletes ${profile.profile.full_name}'s CV, matches, applications, letters and email history from Scout. Emails already sent aren't affected. The do-not-contact list is kept.`, "Delete everything")) return;
+    if (!await confirm("Delete this profile?", `This permanently deletes ${profile.profile.full_name}'s CV, matches, applications, letters and email history from Scout. Emails already sent aren't affected. The do-not-contact list is kept. Scout's daily backups still hold a copy for up to a week.`, "Delete everything")) return;
     run("delete-profile", async () => { await api(`/profiles/${profile.id}`, { method: "DELETE" }); await loadProfiles(); go("overview"); }, "Profile deleted.");
   };
   return (

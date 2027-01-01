@@ -124,7 +124,7 @@ summary { cursor: pointer; font-weight: 550; width: fit-content; }
 .problem { font-weight: 600; overflow-wrap: anywhere; }
 .empty { padding: 44px 20px; text-align: center; color: var(--g600); border: 1px dashed var(--g300); border-radius: 10px; }
 .empty strong { color: var(--ink); }
-.downloads { display: inline-flex; gap: 6px; }
+.downloads { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .facts { display: grid; gap: 8px; }
 .facts:empty { display: none; }
 .facts div { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }

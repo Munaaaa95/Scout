@@ -50,6 +50,12 @@ Everyone signs up with a name, email and password, and sees only their own CVs, 
 - Forgotten password without email: `python -m app.cli reset-password someone@example.com`.
 - Everyone shares the `GEMINI_API_KEY` in `.env`. While the Google app is in Testing mode, add each person's Gmail address as a test user in Google Cloud Console before they connect it.
 
+### Backups
+
+While Scout runs it copies the database once a day to `data/backups/` and keeps the newest seven. They're on the same computer, so copy one somewhere else regularly. Gmail connections aren't in them; people reconnect after a restore.
+
+To restore: stop Scout, move `data/scout.db`, `data/scout.db-wal` and `data/scout.db-shm` (if there) out of the way, copy a backup to `data/scout.db`, and start Scout. Copy a backup, not `scout.db` itself, while Scout is running.
+
 ### Hosting it
 
 1. Serve it over HTTPS and set `SCOUT_PUBLIC_URL`. With a fresh database, also set `SCOUT_OWNER_EMAIL` to yours before signing up.
@@ -190,7 +196,7 @@ While the Google Cloud app is in *Testing* mode, Google expires the sign-in afte
 
 **Pitch yourself:** a page for what your CV can't say: what you've built or run, results, pasted LinkedIn text and up to two posts, your resume as a file or a link, and a sample of your writing. All optional. With a resume uploaded, Scout tailors your CV to each job or company you email and attaches that; the uploaded file goes as it is only if tailoring fails.
 
-**LaTeX:** tailored CVs and cover letters are written as LaTeX and downloadable as PDF, Word and `.tex`. If this computer has Tectonic (on the PATH or at `tools/tectonic`), pdfLaTeX or XeLaTeX, the PDF is compiled from that source; otherwise Scout draws the same layout itself. Emails and cover letters draw on it with your CV and portfolio; tailored CVs use it for the headline, summary and what to put forward. Emails open with who you are, connect your work to something specific the company does, and are held for you if nothing specific is known about it.
+**LaTeX:** tailored CVs and cover letters are written as LaTeX and downloadable as PDF, Word, or the LaTeX code itself (`.tex`, to edit in Overleaf). If this computer has Tectonic (on the PATH or at `tools/tectonic`), pdfLaTeX or XeLaTeX, the PDF is compiled from that source; otherwise Scout draws the same layout itself. Emails and cover letters draw on it with your CV and portfolio; tailored CVs use it for the headline, summary and what to put forward. Emails open with who you are, connect your work to something specific the company does, and are held for you if nothing specific is known about it.
 
 **SIWES letter:** upload your school's introduction letter (PDF, Word, PNG or JPG) under SIWES details in Settings, and Scout attaches it to SIWES emails. It's stored in the local database and never sent to Gemini. Replacing or removing it sends unsent emails that carry it back for approval.
 

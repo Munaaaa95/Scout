@@ -267,6 +267,7 @@ CREATE TABLE IF NOT EXISTS do_not_contact (
 def open_connection(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, check_same_thread=False, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA synchronous = NORMAL")  # safe with WAL, and much quicker
     return conn
 
 
@@ -274,6 +275,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
     """Open the database at startup, creating or upgrading its tables."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = open_connection(db_path)
+    conn.execute("PRAGMA journal_mode = WAL")  # reading and saving don't wait for each other; kept in the file
     conn.executescript(SCHEMA)
     _migrate(conn)
     return conn
