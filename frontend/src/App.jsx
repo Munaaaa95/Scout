@@ -14,6 +14,7 @@ import Review from "./pages/Review.jsx";
 import Write from "./pages/Write.jsx";
 import People from "./pages/People.jsx";
 import Pitch from "./pages/Pitch.jsx";
+import NeedsCv from "./pages/NeedsCv.jsx";
 
 const PAGES = {
   overview: ["Overview", Overview], profile: ["Your CV and details", Profile], jobs: ["Find jobs", Jobs],
@@ -28,7 +29,14 @@ const ICONS = {
   settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
 };
 const TIER = { 1: "You send every email yourself", 2: "You approve every email", 3: "You approve, one by one or in batches" };
-const NEEDS_PROFILE = ["jobs", "applications", "emails", "pitch", "write", "companies"];
+// Pages that are only about your own applications, and what each will do once you've added a CV. Everything else opens without one.
+const NEEDS_CV = {
+  applications: "Every job and company you're working on will be listed here, with how far each one has got.",
+  emails: "Scout drafts emails to employers from your CV. They'll wait here for you to read and approve.",
+  pitch: "Tell Scout what your CV leaves out, and it uses that in your emails and letters.",
+  write: "Give Scout an employer's address and it drafts the email from your CV.",
+  companies: "Upload a list of companies and Scout drafts an email to each one from your CV.",
+};
 const readRoute = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
 export const go = (path) => { window.location.hash = "/" + path; };
 
@@ -192,7 +200,7 @@ export default function App({ user }) {
   else if (!ready) content = <Loading />;
   else if (isDoc && arg) content = <DocumentPage key={name + arg} kind={name} id={arg} />;
   else if (name === "review" && arg && profile) content = <Review key={arg} id={arg} />;
-  else if (!profile && NEEDS_PROFILE.includes(active)) content = <Overview />;
+  else if (!profile && NEEDS_CV[active]) content = <NeedsCv title={PAGES[active][0]} what={NEEDS_CV[active]} />;
   else content = <Current key={profileId} />;
 
   return (

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { go } from "../App.jsx";
 import { day, plural } from "../api.js";
 import { useScout } from "../context.js";
@@ -15,6 +15,8 @@ const GROUPS = [
   ["Finished", ["offer", "rejected", "no_response", "withdrawn"]],
 ];
 
+const firstName = (name) => name.trim().split(/\s+/)[0].toLowerCase().replace(/^./, (c) => c.toUpperCase());
+
 export default function Overview() {
   const { profile, tracker, status } = useScout();
   const [replacing, setReplacing] = useState(false);
@@ -22,9 +24,8 @@ export default function Overview() {
   const cv = profile.profile;
   const due = tracker.rows.filter((r) => r.follow_up_due);
   const drafts = tracker.rows.filter((r) => r.email_status === "draft");
-  const first = cv.full_name.split(" ")[0].toLowerCase().replace(/^./, (c) => c.toUpperCase());
   return (
-    <Page title={`Hello, ${first}`} intro="Here's where your job search stands.">
+    <Page title={`Hello, ${firstName(cv.full_name)}`} intro="Here's where your job search stands.">
       {!profile.confirmed_at && (
         <Note strong><strong>Check what Scout read from your CV.</strong> Nothing is searched or written until you confirm it's right.
           <div className="row gap-top"><button type="button" className="primary" onClick={() => go("profile")}>Check my details</button></div></Note>
@@ -73,15 +74,27 @@ export default function Overview() {
   );
 }
 
+// Before there's a CV: a look around, the newest jobs, and what adding a CV would do.
 function Welcome() {
+  const { user, status, read } = useScout();
+  const [jobs, setJobs] = useState([]);
+  useEffect(() => { read("/jobs?limit=5").then((r) => r && setJobs(r)); }, [read]);
   return (
-    <Page title="Start with your CV" intro="Scout reads it once, then uses it to find jobs, tailor your CV and write to employers.">
-      <UploadCv onDone={() => go("profile")} />
-      <ol className="how">
-        <li><strong>Check your details</strong><span>Correct anything Scout misread. It only ever uses facts you've confirmed.</span></li>
-        <li><strong>Let Scout search</strong><span>It looks through job boards and the web, then scores what it finds.</span></li>
-        <li><strong>Approve what goes out</strong><span>Read and edit each tailored CV, letter and email before sending.</span></li>
-      </ol>
+    <Page title={`Hello, ${firstName(user.name)}`} intro="Look around, browse jobs, and add your CV whenever you're ready.">
+      <section className="panel">
+        <div className="section-head"><div><h2>Newest jobs</h2><p className="muted">{status.jobs.stored ? `${plural(status.jobs.stored, "job")} to browse. You don't need a CV to look.` : "Scout hasn't collected any jobs yet. Open Find jobs to check the job boards."}</p></div>
+          <ButtonLink primary href="#/jobs">Find jobs</ButtonLink></div>
+        {jobs.length > 0 && <ul className="plain-list">{jobs.map((j) => <li key={j.id}><span><strong>{j.title}</strong> <span className="muted">{[j.company, j.location].filter(Boolean).join(" · ")}</span></span><External button href={j.url}>View job</External></li>)}</ul>}
+      </section>
+      <section className="panel">
+        <div><h2>Let Scout do the work</h2><p className="muted">With your CV, Scout finds jobs that fit you, tailors your CV to each one and writes to employers.</p></div>
+        <UploadCv onDone={() => go("profile")} />
+        <ol className="how">
+          <li><strong>Check your details</strong><span>Correct anything Scout misread. It only ever uses facts you've confirmed.</span></li>
+          <li><strong>Let Scout search</strong><span>It looks through job boards and the web, then scores what it finds.</span></li>
+          <li><strong>Approve what goes out</strong><span>Read and edit each tailored CV, letter and email before sending.</span></li>
+        </ol>
+      </section>
     </Page>
   );
 }

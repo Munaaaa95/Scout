@@ -13,7 +13,7 @@ from app.companies.router import router as companies_router
 from app.cover_letters.router import router as letters_router
 from app.discovery import service as discovery
 from app.discovery.router import router as discovery_router
-from app.outreach import queue
+from app.outreach import gmail, queue
 from app.outreach.direct import router as direct_router
 from app.outreach.uploads import resume_router, siwes_letter_router
 from app.outreach.queue import router as queue_router
@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
     app.state.db_path = get_settings().db_path
     app.state.db = connect(app.state.db_path)  # for background work; requests open their own
     trace.configure(app.state.db_path)
+    gmail.encrypt_saved()
     queue.recover_interrupted(app.state.db)  # before anything can start sending
     discovery.recover(app.state.db)
     company_lists.resume_all(app.state.db)  # finish lists interrupted by a restart

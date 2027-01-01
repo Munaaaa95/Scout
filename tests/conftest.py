@@ -31,6 +31,13 @@ def no_gemini(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_gmail(tmp_path, monkeypatch):
+    """Nor read or change the Gmail sign-ins saved on this computer. Starting Scout encrypts the ones it finds."""
+    monkeypatch.setenv("GMAIL_TOKEN_FILE", str(tmp_path / "token.json"))
+    monkeypatch.setenv("SCOUT_KEY_FILE", str(tmp_path / "keys" / "scout.key"))
+
+
+@pytest.fixture(autouse=True)
 def no_mail(monkeypatch):
     """Nor send real email, whatever .env says."""
     from app import accounts

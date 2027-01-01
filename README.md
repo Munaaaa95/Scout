@@ -52,7 +52,7 @@ Everyone signs up with a name, email and password, and sees only their own CVs, 
 
 ### Backups
 
-While Scout runs it copies the database once a day to `data/backups/` and keeps the newest seven. They're on the same computer, so copy one somewhere else regularly. Gmail connections aren't in them; people reconnect after a restore.
+While Scout runs it copies the database once a day to `data/backups/` and keeps the newest seven. They're on the same computer, so copy one somewhere else regularly. Gmail connections aren't in them.
 
 To restore: stop Scout, move `data/scout.db`, `data/scout.db-wal` and `data/scout.db-shm` (if there) out of the way, copy a backup to `data/scout.db`, and start Scout. Copy a backup, not `scout.db` itself, while Scout is running.
 
@@ -61,7 +61,7 @@ To restore: stop Scout, move `data/scout.db`, `data/scout.db-wal` and `data/scou
 1. Serve it over HTTPS and set `SCOUT_PUBLIC_URL`. With a fresh database, also set `SCOUT_OWNER_EMAIL` to yours before signing up.
 2. Set up email (above).
 3. Set `GMAIL_REDIRECT_URI` to `https://your-address/gmail/oauth/callback` and add the same address to the OAuth client in Google Cloud Console.
-4. Keep `data/` on storage that survives restarts, back it up, and run one copy of Scout only (background work and sign-in limits live in that one process, so no `--workers`, and no `--reload`).
+4. Keep `data/` and `secrets/` on storage that survives restarts, back it up, and run one copy of Scout only (background work and sign-in limits live in that one process, so no `--workers`, and no `--reload`).
 5. Behind a proxy, start uvicorn with `--forwarded-allow-ips` set to the proxy's address, so limits on wrong passwords count each visitor separately.
 
 From the command line (same database, nothing is sent):
@@ -175,6 +175,8 @@ Scout asks only for Gmail's *compose* permission: it can create drafts and send 
 1. In Google Cloud Console enable the **Gmail API** for your project (APIs & Services → Library), then create an OAuth client of type **Web application** with the authorised redirect URI `http://localhost:8000/gmail/oauth/callback`, download its JSON, and save it as `secrets/gmail_client_secret.json` (git-ignored).
 2. Start Scout and open http://localhost:8000/gmail/connect to sign in.
 3. `python -m app.outreach.gmail test-draft` puts a test draft in your Drafts folder.
+
+Saved Gmail sign-ins (`data/gmail_tokens/`) are encrypted with a key Scout makes in `secrets/scout.key` (`SCOUT_KEY_FILE` to keep it elsewhere). This protects a copy of `data/` that gets out, not a computer someone else controls. When moving Scout, move the key too, separately from `data/`; without it, everyone connects Gmail again.
 
 While the Google Cloud app is in *Testing* mode, Google expires the sign-in after 7 days; run step 2 again when Scout says so.
 

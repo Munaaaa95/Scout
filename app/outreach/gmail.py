@@ -14,6 +14,7 @@ Check it works:
 
 import base64
 import json
+import logging
 import os
 import secrets
 import sys
@@ -22,7 +23,9 @@ import time
 from email.message import EmailMessage
 from pathlib import Path
 
-from app import trace, who
+from app import trace, vault, who
+
+log = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.compose"]
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
@@ -125,7 +128,26 @@ def finish_web_auth(*, state: str, code: str) -> str:
 def _save(creds) -> None:
     path = token_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(creds.to_json())
+    _write(path, creds.to_json())
+
+
+def _write(path: Path, text: str) -> None:
+    """Encrypted, and swapped in whole, so stopping halfway can't lose the sign-in that was there."""
+    part = path.with_suffix(".part")
+    part.write_bytes(vault.encrypt(text))
+    os.replace(part, path)
+
+
+def encrypt_saved() -> None:
+    """At startup: encrypt sign-ins saved before Scout encrypted them."""
+    with who.acting_as(""):
+        old = token_path()
+    for path in [old, *(old.parent / "gmail_tokens").glob("*.json")]:
+        try:
+            if path.exists() and (data := path.read_bytes()).lstrip().startswith(b"{"):
+                _write(path, data.decode())
+        except Exception:  # that one still works as it is; try again at the next start
+            log.exception("Couldn't encrypt the Gmail sign-in in %s", path)
 
 
 def credentials():
@@ -137,7 +159,13 @@ def credentials():
     path = token_path()
     if not path.exists():
         raise GmailNotConnected("Gmail isn't connected yet. Connect it in Settings.")
-    creds = Credentials.from_authorized_user_file(str(path), SCOPES)
+    data = path.read_bytes()
+    try:
+        text = data.decode() if data.lstrip().startswith(b"{") else vault.decrypt(data)
+    except vault.CantDecrypt as exc:
+        raise GmailNotConnected("Scout can't unlock the saved Gmail sign-in, because its key is missing or has "
+                                "changed. Connect Gmail again in Settings.") from exc
+    creds = Credentials.from_authorized_user_info(json.loads(text), SCOPES)
     if not creds.valid:
         if not creds.refresh_token:
             raise GmailNotConnected("Gmail sign-in has no refresh token. Connect it again in Settings.")
