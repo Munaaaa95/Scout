@@ -1,4 +1,5 @@
-"""A copy of the database every day, in a `backups` folder beside it, keeping the newest seven."""
+"""A copy of the database every day, in a `backups` folder beside it, keeping the newest seven.
+With Backblaze set up, an encrypted copy of each goes there too (app/cloud.py)."""
 
 import asyncio
 import logging
@@ -8,6 +9,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
+from app import cloud
 from app.db import open_connection
 
 log = logging.getLogger(__name__)
@@ -39,6 +41,31 @@ def make(db_path: Path, today: date | None = None) -> Path | None:
     return target
 
 
+def check(path: Path) -> None:
+    """Raises sqlite3.DatabaseError unless this is a whole Scout database."""
+    with closing(sqlite3.connect(path)) as conn:
+        if (found := conn.execute("PRAGMA integrity_check").fetchone()[0]) != "ok":
+            raise sqlite3.DatabaseError(f"it's damaged: {found}")
+        conn.execute("SELECT COUNT(*) FROM users")
+
+
+def restore(db_path: Path, day: str | None = None) -> tuple[Path, bool]:
+    """Fetch a backup from Backblaze. Returns (where it was put, whether that's the live database).
+    It only becomes the live one if there isn't one: a database that's there is never touched."""
+    name, data = cloud.fetch(day)
+    live = not db_path.exists()
+    target = db_path if live else folder(db_path) / f"restored-{name}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_suffix(".part")
+    try:
+        part.write_bytes(data)
+        check(part)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target, live
+
+
 async def daily_forever(db_path: Path) -> None:
     while True:
         try:
@@ -46,4 +73,9 @@ async def daily_forever(db_path: Path) -> None:
                 log.info("Backed up the database to %s", made)
         except Exception:  # try again next time; Scout itself carries on
             log.exception("The daily backup failed")
+        try:
+            if sent := await asyncio.to_thread(cloud.send_newest, folder(db_path)):
+                log.info("Sent %s to Backblaze", sent)
+        except Exception as exc:
+            log.warning("The backup didn't reach Backblaze: %s", exc)
         await asyncio.sleep(CHECK_EVERY)

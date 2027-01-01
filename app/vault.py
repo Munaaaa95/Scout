@@ -1,4 +1,4 @@
-"""Encrypts what Scout keeps for people, such as their Gmail sign-in. The key is a file kept apart from the data."""
+"""Encrypts what Scout keeps for people, such as their Gmail sign-in, and the backups that leave this computer. The key is a file kept apart from the data."""
 
 import os
 import threading
@@ -25,15 +25,23 @@ def _make_key(path: Path) -> None:
 
 
 def encrypt(text: str) -> bytes:
+    return encrypt_bytes(text.encode())
+
+
+def encrypt_bytes(data: bytes) -> bytes:
     path = key_path()
     with _lock:
         if not path.exists():
             _make_key(path)
-        return Fernet(path.read_bytes().strip()).encrypt(text.encode())
+        return Fernet(path.read_bytes().strip()).encrypt(data)
 
 
 def decrypt(data: bytes) -> str:
+    return decrypt_bytes(data).decode()
+
+
+def decrypt_bytes(data: bytes) -> bytes:
     try:
-        return Fernet(key_path().read_bytes().strip()).decrypt(data).decode()
+        return Fernet(key_path().read_bytes().strip()).decrypt(data)
     except (FileNotFoundError, InvalidToken, ValueError) as exc:  # ValueError: the key file is damaged
         raise CantDecrypt("the key is missing or isn't the one this was encrypted with") from exc

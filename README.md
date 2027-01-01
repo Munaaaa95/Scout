@@ -56,9 +56,18 @@ New people get the whole site straight away. They can browse and save jobs, sear
 
 ### Backups
 
-While Scout runs it copies the database once a day to `data/backups/` and keeps the newest seven. They're on the same computer, so copy one somewhere else regularly. Gmail connections aren't in them.
+While Scout runs it copies the database once a day to `data/backups/` and keeps the newest seven. Gmail connections aren't in them.
 
-To restore: stop Scout, move `data/scout.db`, `data/scout.db-wal` and `data/scout.db-shm` (if there) out of the way, copy a backup to `data/scout.db`, and start Scout. Copy a backup, not `scout.db` itself, while Scout is running.
+They're on the same computer, so also send them to Backblaze B2 (the first 10 GB are free): make a **private** bucket and an application key with Read and Write access limited to that bucket, set `B2_KEY_ID` and `B2_APPLICATION_KEY` in `.env`, and restart Scout. Each day's backup is encrypted with `secrets/scout.key` before it's sent, and the newest 30 are kept. People and limits shows when the last one arrived, and Scout's owner is warned once a day is missed. **Keep a copy of `secrets/scout.key` somewhere else, such as a password manager. Without it the backups can't be opened.**
+
+```bash
+python -m app.cli backup                      # back up now
+python -m app.cli restore                     # fetch the newest from Backblaze (--day 2027-01-31 for another)
+```
+
+`restore` never touches a database that's there: it puts the backup beside it and says what to do. On a new computer, set up Scout, put back `.env` and `secrets/scout.key`, then run it.
+
+To restore one that's on this computer: stop Scout, move `data/scout.db`, `data/scout.db-wal` and `data/scout.db-shm` (if there) out of the way, copy a backup to `data/scout.db`, and start Scout. Copy a backup, not `scout.db` itself, while Scout is running.
 
 ### Hosting it
 

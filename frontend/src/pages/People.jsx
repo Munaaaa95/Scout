@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, day, plural } from "../api.js";
+import { api, day, plural, when } from "../api.js";
 import { useScout } from "../context.js";
 import { Badge, Field, Loading, Note, Page, TaskButton } from "../ui.jsx";
 
@@ -69,6 +69,12 @@ export default function People() {
             {p.owner ? <Badge>Owner</Badge> : <span className="row">{p.blocked ? <Badge tone="dark">Blocked</Badge> : o.mail_on && !p.confirmed && <Badge>Email not confirmed</Badge>}
               <button type="button" onClick={() => block(p)}>{p.blocked ? "Let back in" : "Block"}</button></span>}</li>
         ))}</ul>
+      </section>
+      <section className="panel"><h2>Backups</h2>
+        {!o.cloud_backup.on ? <p className="muted">Kept on this computer only, so losing it would lose them too. Add the B2 settings to the .env file to send an encrypted copy to Backblaze each day.</p>
+          : <><p>{o.cloud_backup.last ? <>Last sent to Backblaze <strong>{when(o.cloud_backup.last)}</strong>, encrypted.</> : "Nothing has reached Backblaze yet."}</p>
+            {o.cloud_backup.error && <Note strong><strong>The last try didn't work.</strong> {o.cloud_backup.error}</Note>}
+            <p className="muted">Keep a copy of Scout's key file, secrets/scout.key, somewhere other than this computer. Without it these backups can't be opened.</p></>}
       </section>
       {o.mail_on && <section className="panel"><h2>Scout's own email</h2><p className="muted">Used only for sign-up and password codes. Job emails always go from each person's Gmail.</p>
         <TaskButton task="test-email" busyLabel="Sending…" onClick={() => run("test-email", () => api("/owner/test-email", { method: "POST" }), "Sent. Check your inbox.")}>Send me a test email</TaskButton></section>}

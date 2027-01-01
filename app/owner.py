@@ -4,11 +4,11 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app import audit, mail, who
+from app import audit, backup, cloud, mail, who
 from app.deps import get_conn
 from app.outreach.models import EmailAddress
 
@@ -36,10 +36,14 @@ def is_blocked(conn: sqlite3.Connection, user_id: str) -> bool:
     return bool(row and row["blocked"])
 
 
+def is_owner(conn: sqlite3.Connection, user_id: str) -> bool:
+    row = conn.execute("SELECT is_owner FROM users WHERE id = ?", (user_id,)).fetchone()
+    return bool(row and row["is_owner"])
+
+
 def person_cap(conn: sqlite3.Connection) -> int | None:
     """The owner's cap on whoever this is being done for. The owner has none of their own."""
-    row = conn.execute("SELECT is_owner FROM users WHERE id = ?", (who.me(),)).fetchone()
-    return None if row and row["is_owner"] else site(conn).person_daily_tokens
+    return None if is_owner(conn, who.me()) else site(conn).person_daily_tokens
 
 
 def gemini_problem(conn: sqlite3.Connection) -> str | None:
@@ -58,8 +62,7 @@ def gemini_problem(conn: sqlite3.Connection) -> str | None:
 # ---------- routes ----------
 
 def owner_only(conn: sqlite3.Connection = Depends(get_conn)) -> None:
-    row = conn.execute("SELECT is_owner FROM users WHERE id = ?", (who.me(),)).fetchone()
-    if not row or not row["is_owner"]:
+    if not is_owner(conn, who.me()):
         raise HTTPException(403, "Only Scout's owner can do that.")
 
 
@@ -85,15 +88,17 @@ class Overview(BaseModel):
     mail_on: bool
     tokens_today: int
     tokens_month: int
+    cloud_backup: dict
 
 
 @router.get("", response_model=Overview, summary="People, invitations and Gemini use. Never what's in anyone's account")
-def overview(conn: sqlite3.Connection = Depends(get_conn)) -> Overview:
+def overview(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Overview:
     people = [Person(id=r["id"], name=r["name"], email=r["email"], joined=r["created_at"], owner=bool(r["is_owner"]),
                      confirmed=bool(r["verified_at"]), blocked=bool(r["blocked"]), tokens_today=_tokens(conn, 1, r["id"]),
                      tokens_month=_tokens(conn, 30, r["id"])) for r in conn.execute("SELECT * FROM users ORDER BY created_at")]
     invites = [r["email"] for r in conn.execute("SELECT email FROM invites WHERE email NOT IN (SELECT email FROM users) ORDER BY created_at DESC")]
-    return Overview(settings=site(conn), people=people, invites=invites, mail_on=mail.on(), tokens_today=_tokens(conn, 1), tokens_month=_tokens(conn, 30))
+    return Overview(settings=site(conn), people=people, invites=invites, mail_on=mail.on(), tokens_today=_tokens(conn, 1), tokens_month=_tokens(conn, 30),
+                    cloud_backup=cloud.status(backup.folder(request.app.state.db_path)))
 
 
 @router.put("/settings", response_model=SiteSettings, summary="Change who may join and the Gemini caps")

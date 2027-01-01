@@ -24,6 +24,7 @@ export default function Overview() {
   const first = cv.full_name.split(" ")[0].toLowerCase().replace(/^./, (c) => c.toUpperCase());
   return (
     <Page title={`Hello, ${first}`} intro="Here's where your job search stands.">
+      {status.backup_problem && <Note strong><strong>Backups aren't reaching Backblaze.</strong> {status.backup_problem} Scout keeps trying every half hour, and still keeps copies on its own computer.</Note>}
       {!hasCv && <Note><div className="section-head"><div><strong>You haven't added a CV yet.</strong> You can search and save jobs without one. Scout needs it to score jobs for you, tailor your CV and write emails.</div>
         <ButtonLink href="#/profile">Add your CV</ButtonLink></div></Note>}
       {hasCv && !profile.confirmed_at && (

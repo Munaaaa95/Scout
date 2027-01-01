@@ -7,6 +7,8 @@
                             [--profile PROFILE] [--out FOLDER]
     python -m app.cli reset-password EMAIL         set a new password for someone who forgot theirs
     python -m app.cli make-owner EMAIL             make this account Scout's owner, instead of any other
+    python -m app.cli backup                       back up now, and send it to Backblaze if that's set up
+    python -m app.cli restore [--day 2027-01-31]   fetch a backup from Backblaze: the newest, or that day's
 
 With more than one account, `parse` needs --account EMAIL to say whose CV it is.
 It uses the same database as the web app, so anything made here shows up there too.
@@ -17,12 +19,13 @@ import argparse
 import asyncio
 import getpass
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
 from fastapi import HTTPException
 
-from app import accounts, llm, trace, who
+from app import accounts, backup, cloud, llm, trace, who
 from app.config import get_settings
 from app.db import connect
 from app.profile import repository as profiles
@@ -120,6 +123,31 @@ async def _apply(conn, job_file: Path, wanted: str | None, out: Path) -> None:
     print(f"\nThe email is {email.status}. Review it in the web app.")
 
 
+def _backup(db_path: Path) -> int:
+    if not db_path.exists():
+        raise OSError(f"there's no database at {db_path}")
+    made = backup.make(db_path)
+    print(f"Backed up to {made}." if made else "Today's backup is already on this computer.")
+    if not cloud.on():
+        print("Backblaze isn't set up: add B2_KEY_ID and B2_APPLICATION_KEY to .env.")
+    elif sent := cloud.send_newest(backup.folder(db_path)):
+        print(f"Encrypted and sent to Backblaze as {sent}.")
+    else:
+        print("It's already in Backblaze.")
+    return 0
+
+
+def _restore(db_path: Path, day: str | None) -> int:
+    if not cloud.on():
+        raise cloud.CloudError("Backblaze isn't set up. Add B2_KEY_ID and B2_APPLICATION_KEY to .env.")
+    path, live = backup.restore(db_path, day)
+    print(f"Fetched, unlocked and checked: {path}")
+    print("It's now Scout's database. Start Scout." if live else
+          f"Your current database hasn't been changed. To use this one instead, stop Scout, move {db_path} and any {db_path.name}-wal "
+          f"and {db_path.name}-shm files out of the way, and copy this to {db_path}.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -134,9 +162,17 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--job", type=Path, required=True, help="text file holding the job posting")
     a.add_argument("--profile")
     a.add_argument("--out", type=Path, default=Path("data/applications"))
+    sub.add_parser("backup")
+    sub.add_parser("restore").add_argument("--day", help="such as 2027-01-31; the newest if left out")
     args = parser.parse_args(argv)
 
     db_path = get_settings().db_path
+    if args.command in ("backup", "restore"):  # before connecting, which would make an empty database
+        try:
+            return _backup(db_path) if args.command == "backup" else _restore(db_path, args.day)
+        except (cloud.CloudError, sqlite3.Error, OSError) as exc:
+            print(f"Couldn't finish: {exc}", file=sys.stderr)
+            return 1
     conn = connect(db_path)
     trace.configure(db_path)
     try:

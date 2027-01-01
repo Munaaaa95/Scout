@@ -38,6 +38,13 @@ def no_real_gmail(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_cloud(monkeypatch):
+    """Nor send backups anywhere."""
+    for name in ("B2_KEY_ID", "B2_APPLICATION_KEY"):
+        monkeypatch.setenv(name, "")
+
+
+@pytest.fixture(autouse=True)
 def no_mail(monkeypatch):
     """Nor send real email, whatever .env says."""
     from app import accounts

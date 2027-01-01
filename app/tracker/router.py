@@ -3,12 +3,12 @@ import re
 import sqlite3
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import audit, latex, owner, settings_store, trace, who
+from app import audit, backup, cloud, latex, owner, settings_store, trace, who
 from app.companies import service as lists
 from app.config import get_gemini_models, get_settings
 from app.deps import get_conn
@@ -99,7 +99,7 @@ def usage(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
 
 
 @router.get("/status", summary="Is everything Scout needs set up and working?")
-async def status(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+async def status(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     try:
         mail = await run_in_threadpool(gmail.status)
     except Exception as exc:  # network trouble shouldn't break the dashboard
@@ -121,4 +121,5 @@ async def status(conn: sqlite3.Connection = Depends(get_conn)) -> dict:
         "review_queue": conn.execute("SELECT COUNT(*) FROM outreach WHERE status = 'draft' AND profile_id IN (SELECT id FROM profiles WHERE user_id = ?)", (who.me(),)).fetchone()[0],
         "do_not_contact": conn.execute("SELECT COUNT(*) FROM do_not_contact WHERE user_id = ?", (who.me(),)).fetchone()[0],
         "company_lists_running": running,
+        "backup_problem": cloud.status(backup.folder(request.app.state.db_path))["problem"] if owner.is_owner(conn, who.me()) else None,
     }

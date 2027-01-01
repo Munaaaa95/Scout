@@ -109,7 +109,7 @@ function YourData() {
   const { profile, run, read, confirm, loadProfiles } = useScout();
   const [items, setItems] = useState(null);
   const remove = async () => {
-    if (!await confirm("Delete this profile?", `This permanently deletes ${profile.profile.full_name}'s CV, matches, applications, letters and email history from Scout. Emails already sent aren't affected. The do-not-contact list is kept. Scout's daily backups still hold a copy for up to a week.`, "Delete everything")) return;
+    if (!await confirm("Delete this profile?", `This permanently deletes ${profile.profile.full_name}'s CV, matches, applications, letters and email history from Scout. Emails already sent aren't affected. The do-not-contact list is kept. Scout's daily backups still hold a copy for up to a month.`, "Delete everything")) return;
     run("delete-profile", async () => { await api(`/profiles/${profile.id}`, { method: "DELETE" }); await loadProfiles(); go("overview"); }, "Profile deleted.");
   };
   return (

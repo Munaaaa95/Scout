@@ -33,7 +33,7 @@ export default function Account() {
       </details>
       <details><summary>Delete your account</summary>
         <form onSubmit={remove}>
-          <p className="muted">This permanently deletes every CV, letter, email, list and setting of yours, and disconnects Gmail. It can't be undone. Emails already sent aren't affected, and Scout's daily backups still hold a copy for up to a week.</p>
+          <p className="muted">This permanently deletes every CV, letter, email, list and setting of yours, and disconnects Gmail. It can't be undone. Emails already sent aren't affected, and Scout's daily backups still hold a copy for up to a month.</p>
           <Field label="Your password" required><input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
           <div><TaskButton task="delete-account" type="submit" busyLabel="Deleting…">Delete my account and data</TaskButton></div>
         </form>
