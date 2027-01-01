@@ -268,3 +268,35 @@ def test_render_follows_section_order():
     assert pdf_text.index("DUCATION") < pdf_text.index("XPERIENCE") < pdf_text.index("KILLS")
     tex = render_tex(cv)
     assert tex.index(r"\section{Education}") < tex.index(r"\section{Experience}") and r"\end{document}" in tex
+
+
+# ---------- small additions, tense and voice ----------
+
+def test_a_listed_addition_sinks_a_claim_even_if_the_checker_says_supported():
+    from app.tailoring.models import ClaimVerdict
+    assert ClaimVerdict(claim_id="a", supported=True).objection is None
+    assert "by phone" in ClaimVerdict(claim_id="a", supported=True, additions=["by phone"]).objection
+    assert ClaimVerdict(claim_id="a", supported=False, problem="adds a tool").objection == "adds a tool"
+
+
+def test_finished_roles_are_written_in_the_past_tense():
+    from app.tailoring.tailor import past_tense
+    assert past_tense("Run the Instagram page") == "Ran the Instagram page"
+    assert past_tense("Design and build flyers") == "Designed and built flyers"
+    assert past_tense("Apply fixes") == "Applied fixes"
+    for same in ("Built the API", "Customer calls handled", "Cut costs", "Designed and built flyers", ""):
+        assert past_tense(same) == same
+
+
+def test_cover_letters_must_speak_as_i():
+    from app.cover_letters.writer import voice_problem
+    for bad in ("Ada Obi applies for the role.", "Application is submitted for the role.", "Technical experience includes SQL.", "The candidate knows SQL."):
+        assert voice_problem(bad, "Ada Obi")
+    for good in ("I am Ada Obi, and I write SQL.", "My experience includes SQL.", "At Kudi, I built an API.", "Your experience page drew me in."):
+        assert not voice_problem(good, "Ada Obi")
+
+
+def test_the_letter_writer_isn_t_given_the_bullet_rules():
+    from app.cover_letters.writer import LETTER_SECTIONS, letter_rules
+    rules = letter_rules()
+    assert all(f"## {name}" in rules for name in LETTER_SECTIONS) and "personal pronouns" not in rules

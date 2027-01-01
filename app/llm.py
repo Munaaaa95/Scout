@@ -34,11 +34,12 @@ class LLMRateLimited(LLMError):
 
 
 # Errors worth retrying on the next model: rate limits, overload, server faults.
-# Other 4xx errors (bad key, bad request) would fail the same way on every model.
-_FALLBACK_CODES = {429, 500, 502, 503, 504}
+# 404 is a model name that doesn't exist. Other 4xx errors (bad key, bad request) would fail the same way on every model.
+_FALLBACK_CODES = {404, 429, 500, 502, 503, 504}
 REQUEST_TIMEOUT_MS = 90_000  # per Gemini request
 MODEL_TIMEOUT = 45.0  # seconds to give a model when there is another to try
 BUSY_RETRIES = (2.0, 5.0)  # seconds to wait before asking a busy model again, each time
+LAST_RETRIES = (5.0, 15.0)  # when every model has failed, the same for the ones that were only busy
 SLOW_FAILURE = 30.0  # seconds; a model that takes this long to fail goes last for a while
 
 
@@ -171,17 +172,23 @@ async def extract(*, system: str, user_content: str, schema: type[T], quick: boo
     """Ask Gemini for JSON validated against `schema`, trying each configured model in turn.
 
     quick: for sorting and scoring, with the light model first. A busy model is asked again when it's the quick one, or
-    when the only others left have been hanging."""
+    when the only others left have been hanging. If they all fail, the ones that were only busy, or said when to come back, get another chance."""
     from google.genai import errors
 
     _check_limit()
     models = _models(quick)
     tries = [(model, wait) for i, model in enumerate(models)
              for wait in (0.0, *(BUSY_RETRIES if quick and i == 0 or all(map(_hung, models[i + 1:])) else ()))]
+    tries += [(model, wait) for wait in LAST_RETRIES for model in models]
     last_error: LLMError | None = None
+    errors_by_model: dict[str, LLMError] = {}
     for model, wait in tries:
         if wait:
-            if getattr(last_error.__cause__, "code", None) not in (500, 503) or _hung(model):
+            cause = errors_by_model[model].__cause__
+            code = getattr(cause, "code", None)
+            if code == 429 and (asked := _retry_delay(cause)):
+                wait = max(wait, asked)  # a per-minute limit, and Gemini says when it ends
+            elif code not in (500, 503) or _hung(model):
                 continue  # not just busy, so asking again would likely do the same
             await asyncio.sleep(wait)
         started = time.monotonic()
@@ -208,6 +215,7 @@ async def extract(*, system: str, user_content: str, schema: type[T], quick: boo
             last_error.__cause__ = exc
         except LLMError as exc:
             last_error = exc
+        errors_by_model[model] = last_error
         trace.record("model", model, f"{schema.__name__}: {last_error}", ok=False)
         log.warning("Model %s failed (%s); trying next model if any.", model, last_error)
     raise last_error

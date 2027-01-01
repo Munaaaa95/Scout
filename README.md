@@ -267,6 +267,8 @@ Each posted job you matched (score 55+) or worked on, and each uploaded company,
 pytest
 ```
 
+These use a pretend Gemini and run on GitHub on every push. To check that the real one doesn't invent things, see `evals/README.md`.
+
 ## How matching works
 
 1. **Filters:** remote roles must be open to your region (e.g. "Remote, Portugal" is dropped for someone in Lagos); on-site roles must be in a preferred location; job-board posts older than `SCOUT_MATCH_MAX_AGE_DAYS` are dropped.

@@ -51,9 +51,18 @@ class TailoringDraft(BaseModel):
 
 class ClaimVerdict(BaseModel):
     claim_id: str
-    supported: bool
+    additions: list[str] = Field(default_factory=list, description="Every detail in the claim that the sources don't state, in the claim's own words. Empty only if there are none.")
+    supported: bool = Field(description="False if there are any additions.")
     evidence: list[str] = Field(default_factory=list, description="If supported: one or two short quotes, copied word for word from the sources, that show it.")
     problem: str | None = Field(None, description="If unsupported: what the claim adds that the sources don't state.")
+
+
+    @property
+    def objection(self) -> str | None:
+        """Why the claim can't be used, or None. An addition counts even if the model then calls the claim supported."""
+        if self.supported and not self.additions:
+            return None
+        return self.problem or ("adds: " + "; ".join(self.additions) if self.additions else None) or "not supported by the original material"
 
 
 class VerificationResult(BaseModel):

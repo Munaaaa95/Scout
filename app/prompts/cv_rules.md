@@ -41,7 +41,7 @@ These rules are drawn from university career-centre guidance and Google's publis
 - Opening: why you are writing, the exact role or type of opportunity, how you found it, and why this employer and role.
 - Middle (one or two short paragraphs): one or two specific examples from the profile that match stated requirements. Do not repeat the whole CV.
 - Closing: restate interest, give phone and email, and thank the reader.
-- Reference skills named in the job description and connect each to real evidence. Do not overuse "I". Concise and factual, with no flowery language.
+- Reference skills named in the job description and connect each to real evidence. Write in the first person with complete sentences, but do not start every sentence with "I". Concise and factual, with no flowery language.
 - Use the same font and size as the CV.
 - Answer two questions: why is this person a fit, and how will they add value?
 

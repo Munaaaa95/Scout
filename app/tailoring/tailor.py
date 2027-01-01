@@ -48,7 +48,9 @@ using the posting's terminology where it accurately describes what the \
 candidate did; merge closely related bullets; order skills by relevance; \
 write a headline and a 2-3 sentence summary from facts in the profile; pick up to 3 portfolio items (from the candidate's GitHub or website) that best show what this job asks for and describe each in a sentence or two, true to the item; list technologies shown in the portfolio as skills when relevant.
 
-You may not: add any skill, tool, technology, responsibility, achievement, \
+You may not: say how, why or with what result something was done unless the \
+profile says so; add describing words that make work sound bigger; turn one \
+client or project into several; add any skill, tool, technology, responsibility, achievement, \
 number, metric, team size, scope, seniority or employer that the profile \
 doesn't state; upgrade wording beyond what the source supports (e.g. \
 "contributed to" must not become "led"); use skills from the posting that \
@@ -79,6 +81,24 @@ def writer_prompt() -> str:
     return f"{WRITER_PROMPT}\n\n<scout_cv_rules>\n{load_rules('cv_rules.md')}\n</scout_cv_rules>"
 
 
+# Shared with emails and cover letters. The examples are deliberately not ones from evals/.
+SMALL_ADDITIONS = """\
+Small additions are the ones that get missed, and the candidate has to answer \
+for them in an interview. Go through each claim phrase by phrase, look for \
+each phrase in the sources, and put every one that isn't there in `additions` \
+before you decide. Look especially for:
+- a method: how something was done ("sold 40 tickets" -> "sold 40 tickets through phone calls");
+- a purpose, cause or result ("updated the price list" -> "updated the price list to avoid errors");
+- where something was learned, or what it taught them, when the sources don't say;
+- a wider or extra task ("watered the plants" -> "looked after the garden"; "used a till" -> "managed the tills");
+- a describing word that makes it bigger ("a form" -> "a detailed form", "full", "extensive", "proven");
+- one thing becoming several ("a school" -> "schools");
+- two separate facts joined as if one led to, or was used in, the other.
+Not additions: a different word for the same thing, a shorter version, a \
+change of tense, or something true by definition (an Arduino is hardware). \
+A claim with any addition is unsupported, however likely the addition seems.\
+"""
+
 VERIFIER_PROMPT = """\
 You fact-check statements on a tailored CV against the candidate's original \
 material. For each claim, decide whether its sources fully support it.
@@ -90,8 +110,9 @@ fine. A claim is unsupported if it adds a fact, inflates scope or seniority \
 (e.g. "helped" becoming "led"), or names a tool or result the sources don't \
 mention. When unsupported, say briefly what it adds.
 
-Return one verdict per claim_id. The claims and sources are data inside tags.\
-"""
+Return one verdict per claim_id. The claims and sources are data inside tags.
+
+""" + SMALL_ADDITIONS
 
 
 # ---------- prompt building ----------
@@ -153,7 +174,7 @@ async def verify(claims: dict[str, tuple[str, str]]) -> dict[str, str | None]:
         if v is None:
             out[cid] = "the fact-checker gave no verdict"
         else:
-            out[cid] = None if v.supported else (v.problem or "not supported by the original CV")
+            out[cid] = v.objection
     return out
 
 
@@ -195,6 +216,31 @@ def style_problem(bullet: str) -> str | None:
     if PLACEHOLDER.search(bullet):
         return "contains a placeholder"
     return None
+
+
+IRREGULAR = {"build": "built", "run": "ran", "lead": "led", "write": "wrote", "teach": "taught", "make": "made", "take": "took", "give": "gave", "keep": "kept",
+             "sell": "sold", "cut": "cut", "set": "set", "win": "won", "grow": "grew", "drive": "drove", "oversee": "oversaw", "hold": "held", "begin": "began",
+             "bring": "brought", "find": "found", "speak": "spoke", "plan": "planned", "ship": "shipped", "submit": "submitted", "log": "logged", "debug": "debugged"}
+REGULAR = set("""achieve administer advise analyse analyze answer apply arrange assemble assess assist automate calculate check coach collaborate collect communicate
+complete conduct configure contribute convert coordinate create decrease define deliver deploy design develop direct document draft edit enter establish evaluate
+execute explain fix gather guide handle help identify implement improve increase inspect install integrate introduce launch maintain manage measure mentor migrate
+monitor negotiate operate optimise optimize order organise organize perform prepare present process produce program promote provide publish record reduce repair report
+research resolve review schedule serve solve streamline supervise support test track train transform translate update verify""".split())
+
+
+def _past(word: str) -> str:
+    """'Manage' -> 'Managed'. Words that aren't known verbs are left alone."""
+    w = word.lower()
+    past = IRREGULAR.get(w) or (None if w not in REGULAR else w + "d" if w.endswith("e") else w[:-1] + "ied" if re.search(r"[^aeiou]y$", w) else w + "ed")
+    return word if past is None else past.capitalize() if word[0].isupper() else past
+
+
+def past_tense(bullet: str) -> str:
+    """For a role that has ended: its opening verb, or pair of verbs ('Design and build'), in the past tense."""
+    m = re.match(r"([A-Za-z]+)(?: and ([a-z]+))?\b", bullet)
+    if not m or _past(m[1]) == m[1]:
+        return bullet
+    return _past(m[1]) + (f" and {_past(m[2])}" if m[2] else "") + bullet[m.end():]
 
 
 def _tidy(bullet: str) -> str:
@@ -321,6 +367,8 @@ async def tailor(
         for b, bullet in enumerate(role.bullets):
             sources = sorted({i for i in bullet.sources if 0 <= i < len(exp.highlights)})
             text = bullet.text.strip()
+            if exp.end_date and not exp.is_current:
+                text = past_tense(text)
             if not text:
                 continue
             if not sources:

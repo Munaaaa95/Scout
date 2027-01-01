@@ -432,8 +432,9 @@ Daily search and queued sends run only while Scout is running.
 
 - PLT-4 is done: accounts, with everything kept separate for each person (`app/accounts.py`). Email codes, invitations and owner-only Gemini caps too (`app/owner.py`). Left for a public launch: HTTPS hosting and billing.
 - PRV-5: legal review before a public launch.
-- NFR-8: CI. NFR-9: a container.
-- The evaluation set in sections 1.5 and 13.
+- NFR-9: a container.
+
+The evaluation set in sections 1.5 and 13 is in `evals/`.
 
 ---
 
