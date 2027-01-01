@@ -40,6 +40,10 @@ uvicorn app.main:app --reload
 
 Web app: http://localhost:8000/ (upload your CV, preferences, jobs and matches, applications, emails, company lists, settings). Run `npm run build` in `frontend/` again after changing it. To work on it with live reload, keep Scout running, run `npm run dev` in `frontend/` and open http://localhost:5173/. Until it's built, Scout only shows how to build it.
 
+### The homepage
+
+Visitors who aren't signed in see what Scout does, with links to sign in or create an account. Anyone can open it at `#/home`. It lives in `frontend/src/Home.jsx` and `home.css`; the people, companies and scores on it are made up.
+
 ### Accounts
 
 Everyone signs up with a name, email and password, and sees only their own CVs, jobs they added, emails, lists, settings, limits, do-not-contact list and Gmail. Jobs from job boards are shared. The first account created on the computer Scout runs on takes over anything made before accounts existed.

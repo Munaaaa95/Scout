@@ -1,27 +1,40 @@
 import { useEffect, useState } from "react";
 import App from "./App.jsx";
 import { api, onSignedOut } from "./api.js";
+import Home from "./Home.jsx";
 import { Field, Loading, Note } from "./ui.jsx";
 
-/** The whole site: the sign-in page until someone is signed in, then Scout as that person. */
+const place = () => window.location.hash.replace(/^#\/?/, "").split("/")[0];
+
+/** The whole site: the homepage and sign-in until someone is signed in, then Scout as that person. */
 export default function Site() {
   const [me, setMe] = useState(null);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [at, setAt] = useState(place);
+  useEffect(() => {
+    const moved = () => { setAt(place()); if (["", "home", "sign-in", "sign-up"].includes(place())) window.scrollTo(0, 0); };
+    window.addEventListener("hashchange", moved);
+    return () => window.removeEventListener("hashchange", moved);
+  }, []);
   const load = () => { setError(null); return api("/auth/me").then(setMe, (e) => setError(e.message)); };
   useEffect(() => { load(); }, []);
   useEffect(() => onSignedOut((why) => {
-    window.location.hash = "/overview"; // the next person shouldn't land on this one's page
+    window.location.hash = why ? "/sign-in" : "/home"; // the next person shouldn't land on this one's page
     setNotice(why || null);
     load();
   }), []);
 
   if (error) return <main className="door"><Note strong><p>{error}</p><button type="button" onClick={load}>Try again</button></Note></main>;
   if (!me) return <main className="door"><Loading /></main>;
-  const done = (user) => { setNotice(null); setMe({ ...me, user, first: false }); };
+  const done = (user) => {
+    if (["", "home", "sign-in", "sign-up"].includes(place())) window.location.hash = "/overview"; // otherwise, on to the page they asked for
+    setNotice(null); setMe({ ...me, user, first: false });
+  };
   if (me.user?.needs_code) return <Confirm user={me.user} onDone={done} onLeave={async () => { await api("/auth/sign-out", { method: "POST" }).catch(() => {}); load(); }} />;
+  if (at === "home" || (!me.user && !at)) return <Home me={me} />;
   if (me.user) return <App key={me.user.id} user={me.user} />;
-  return <SignIn me={me} notice={notice} onDone={done} />;
+  return <SignIn key={at} start={at === "sign-up" || (me.first && at !== "sign-in") ? "up" : "in"} me={me} notice={notice} onDone={done} />;
 }
 
 /** One form at the door: shows its own error, and a spinner while it works. */
@@ -36,7 +49,7 @@ function Door({ title, intro, button, onSubmit, children, after }) {
   };
   return (
     <main className="door">
-      <div className="door-brand">Scout</div>
+      <a className="door-brand" href="#/home">Scout</a>
       <form onSubmit={submit} className="panel">
         <div><h1>{title}</h1><p className="muted">{intro}</p></div>
         {children}
@@ -67,8 +80,8 @@ function Password({ value, onChange, fresh }) {
   );
 }
 
-function SignIn({ me, notice, onDone }) {
-  const [page, setPage] = useState(me.first ? "up" : "in"); // in, up, forgot, reset
+function SignIn({ start, me, notice, onDone }) {
+  const [page, setPage] = useState(start); // in, up, forgot, reset
   const [f, setF] = useState({ name: "", email: "", password: "", code: "" });
   const set = (key) => (value) => setF((x) => ({ ...x, [key]: value }));
   const post = (path, json) => api(path, { method: "POST", json });
