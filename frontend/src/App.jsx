@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, plural, signedOut } from "./api.js";
 import { ScoutContext } from "./context.js";
-import { ConfirmDialog, Loading, Note, TaskButton } from "./ui.jsx";
+import { ConfirmDialog, CvDialog, Loading, Note, TaskButton } from "./ui.jsx";
+import UploadCv from "./UploadCv.jsx";
 import Overview from "./pages/Overview.jsx";
 import Jobs from "./pages/Jobs.jsx";
 import Applications from "./pages/Applications.jsx";
@@ -14,7 +15,6 @@ import Review from "./pages/Review.jsx";
 import Write from "./pages/Write.jsx";
 import People from "./pages/People.jsx";
 import Pitch from "./pages/Pitch.jsx";
-import NeedsCv from "./pages/NeedsCv.jsx";
 
 const PAGES = {
   overview: ["Overview", Overview], profile: ["Your CV and details", Profile], jobs: ["Find jobs", Jobs],
@@ -29,14 +29,6 @@ const ICONS = {
   settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
 };
 const TIER = { 1: "You send every email yourself", 2: "You approve every email", 3: "You approve, one by one or in batches" };
-// Pages that are only about your own applications, and what each will do once you've added a CV. Everything else opens without one.
-const NEEDS_CV = {
-  applications: "Every job and company you're working on will be listed here, with how far each one has got.",
-  emails: "Scout drafts emails to employers from your CV. They'll wait here for you to read and approve.",
-  pitch: "Tell Scout what your CV leaves out, and it uses that in your emails and letters.",
-  write: "Give Scout an employer's address and it drafts the email from your CV.",
-  companies: "Upload a list of companies and Scout drafts an email to each one from your CV.",
-};
 const readRoute = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
 export const go = (path) => { window.location.hash = "/" + path; };
 
@@ -52,6 +44,7 @@ export default function App({ user }) {
   const [results, setResults] = useState({}); // what the last job refresh and matching run found
   const [toast, setToast] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
+  const [cvNeeded, setCvNeeded] = useState(false); // something they tried needs a CV, and there isn't one yet
   const [loadError, setLoadError] = useState(null);
   const running = useRef(new Set());
   const current = useRef(null); // the profile on screen, so late answers for another one are ignored
@@ -67,6 +60,9 @@ export default function App({ user }) {
     const timer = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  const hasCv = useRef(false);
+  hasCv.current = Boolean(profile) && profile.source_type !== "none";
 
   const loadStatus = useCallback(async () => setStatus(await api("/status")), []);
 
@@ -88,12 +84,12 @@ export default function App({ user }) {
   }, [refresh]);
 
   const loadProfiles = useCallback(async (selectId) => {
-    const list = await api("/profiles");
+    let list = await api("/profiles");
+    if (!list.length) list = [await api("/profiles/start", { method: "POST" })]; // an empty one: everything opens before there's a CV
     setProfiles(list);
-    if (!list.length) { current.current = null; setProfileId(null); setProfile(null); setTracker(null); setDiscovery(null); }
     const wanted = selectId || localStorage.getItem("scout.profile");
     const pick = list.find((p) => p.id === wanted) || list[0];
-    if (pick) await selectProfile(pick.id);
+    await selectProfile(pick.id);
   }, [selectProfile]);
 
   const start = useCallback(async () => {
@@ -128,11 +124,13 @@ export default function App({ user }) {
           return await refresh();
         }
         await refresh();
-        setToast(d.status === "done" ? { text: `Search finished. ${plural(d.result.matches, "job")} fit you.` } : { text: d.step, error: true });
+        setToast(d.status === "done" ? { text: hasCv.current ? `Search finished. ${plural(d.result.matches, "job")} fit you.` : "Search finished. See what it found under All jobs." } : { text: d.step, error: true });
       } catch { /* Scout may be restarting; try again next time */ }
     }, 2000);
     return () => clearInterval(timer);
   }, [searching, refresh]);
+
+  const askForCv = useCallback(() => setCvNeeded(true), []);
 
   // Run one named task at a time; report success or the error. Returns undefined if it failed.
   const run = useCallback(async (task, fn, done) => {
@@ -144,7 +142,8 @@ export default function App({ user }) {
       if (done) setToast({ text: typeof done === "function" ? done(result) : done });
       return result;
     } catch (e) {
-      setToast({ text: e.message, error: true });
+      if (e.needsCv) setCvNeeded(true);
+      else setToast({ text: e.message, error: true });
       return undefined;
     } finally {
       running.current.delete(task);
@@ -185,7 +184,7 @@ export default function App({ user }) {
   const signOut = () => run("sign-out", async () => { await api("/auth/sign-out", { method: "POST" }); signedOut(); });
 
   const scout = {
-    user, signOut, status, profiles, profileId, profile, tracker, discovery, busy, results, route,
+    hasCv: hasCv.current, askForCv, user, signOut, status, profiles, profileId, profile, tracker, discovery, busy, results, route,
     run, read, refresh, selectProfile, loadProfiles, confirm, notify: (text) => setToast({ text }), ...actions,
   };
 
@@ -193,15 +192,25 @@ export default function App({ user }) {
   const isDoc = name === "cv" || name === "letter";
   const active = isDoc ? "applications" : name === "review" ? "emails" : PAGES[name] && (name !== "people" || user.owner) ? name : "overview";
   const Current = PAGES[active][1];
-  const ready = status && profiles && (!profiles.length || (profile && tracker));
+  const ready = status && profiles && profile && tracker;
 
   let content;
   if (loadError) content = <Note strong><p>{loadError}</p><button type="button" onClick={start}>Try again</button></Note>;
   else if (!ready) content = <Loading />;
   else if (isDoc && arg) content = <DocumentPage key={name + arg} kind={name} id={arg} />;
-  else if (name === "review" && arg && profile) content = <Review key={arg} id={arg} />;
-  else if (!profile && NEEDS_CV[active]) content = <NeedsCv title={PAGES[active][0]} what={NEEDS_CV[active]} />;
+  else if (name === "review" && arg) content = <Review key={arg} id={arg} />;
   else content = <Current key={profileId} />;
+
+  const toasts = (
+    <div className="toast-area" role="status" aria-live="polite">
+      {toast && (
+        <div className={"toast" + (toast.error ? " error" : "")}>
+          <span>{toast.text}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => setToast(null)}>×</button>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <ScoutContext.Provider value={scout}>
@@ -238,14 +247,13 @@ export default function App({ user }) {
         </aside>
         <main id="main" tabIndex={-1}>{content}</main>
       </div>
-      <div className="toast-area" role="status" aria-live="polite">
-        {toast && (
-          <div className={"toast" + (toast.error ? " error" : "")}>
-            <span>{toast.text}</span>
-            <button type="button" aria-label="Dismiss" onClick={() => setToast(null)}>×</button>
-          </div>
-        )}
-      </div>
+      {!cvNeeded && toasts}
+      {cvNeeded && (
+        <CvDialog onClose={() => setCvNeeded(false)} onType={() => { setCvNeeded(false); go("profile"); }}>
+          <UploadCv onDone={() => { setCvNeeded(false); go("profile"); }} />
+          {toasts}
+        </CvDialog>
+      )}
       {confirmation && (
         <ConfirmDialog request={confirmation} onClose={(ok) => { confirmation.resolve(ok); setConfirmation(null); }} />
       )}

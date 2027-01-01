@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app import audit, llm
-from app.deps import confirmed_profile, get_background_conn, get_conn
+from app.deps import get_background_conn, get_conn, search_profile
 from app.discovery import service
 from app.discovery.models import AddJobRequest, DiscoveryRun
 from app.discovery.postings import PostingError, parse_posting, read_page
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/profiles/{profile_id}", tags=["discovery"])
              summary="Search job boards and the web for openings and employers that fit, then score them")
 async def start(profile_id: str, conn: sqlite3.Connection = Depends(get_conn),
                 background: sqlite3.Connection = Depends(get_background_conn)) -> DiscoveryRun:
-    profile = confirmed_profile(conn, profile_id)
+    profile = search_profile(conn, profile_id)
     try:
         service.start(background, profile)
     except NothingToSearch as exc:
@@ -40,7 +40,7 @@ def progress(profile_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> D
 
 @router.post("/jobs", response_model=JobOut, status_code=201, summary="Add a job you found, by link or pasted text")
 async def add_job(profile_id: str, body: AddJobRequest, conn: sqlite3.Connection = Depends(get_conn)) -> JobOut:
-    profile = confirmed_profile(conn, profile_id)
+    profile = search_profile(conn, profile_id)
     url, text = "", body.text or ""
     try:
         if body.url and body.url.strip():
@@ -55,6 +55,8 @@ async def add_job(profile_id: str, body: AddJobRequest, conn: sqlite3.Connection
     saved = jobs.get(conn, jobs.add_own(conn, job))
     matches.decide(conn, profile_id, saved.id, "saved")
     audit.record(conn, profile_id, "Added a job", f"{saved.title} at {saved.company or 'unknown company'}")
+    if not profile.has_cv:
+        return saved  # nothing to score it against yet
     try:
         matches.save(conn, profile_id, await scorer.score_batch([saved], profile.profile, profile.preferences))
     except llm.LLMError:

@@ -8,6 +8,9 @@ from app.profile import repository as profiles
 from app.profile.models import ProfileOut
 
 
+NEEDS = "X-Scout-Needs"  # tells the web app to offer a CV upload, not just show the message
+
+
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
     """A connection for this request only. Requests run in several threads, and sharing one
     connection between them mixes up their results."""
@@ -25,9 +28,17 @@ def get_background_conn(request: Request) -> sqlite3.Connection:
 
 def confirmed_profile(conn: sqlite3.Connection, profile_id: str) -> ProfileOut:
     """The profile, once you've confirmed its details. Nothing is searched or written from an unchecked CV."""
+    profile = search_profile(conn, profile_id)
+    if not profile.has_cv:
+        raise HTTPException(409, "Add your CV first. Scout needs it for this.", headers={NEEDS: "cv"})
+    return profile
+
+
+def search_profile(conn: sqlite3.Connection, profile_id: str) -> ProfileOut:
+    """For looking for jobs, which works without a CV. One that's there must still be confirmed."""
     profile = profiles.get(conn, profile_id)
     if not profile:
         raise HTTPException(404, "Profile not found.")
-    if not profile.confirmed_at:
+    if profile.has_cv and not profile.confirmed_at:
         raise HTTPException(409, "Check the details Scout read from your CV and confirm them on the Profile page first.")
     return profile

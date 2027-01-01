@@ -10,7 +10,7 @@ const BLANK = { to: "", company: "", role: "", purpose: "job", hiring: "no", det
 
 // For when an email address is all you have: no posting, no website.
 export default function Write() {
-  const { profile, run, refresh, busy } = useScout();
+  const { profile, run, refresh, busy, hasCv } = useScout();
   const [f, setF] = useState(BLANK);
   const on = (key) => ({ value: f[key], onChange: (e) => setF({ ...f, [key]: e.target.value }) });
   const s = profile.preferences.siwes;
@@ -28,7 +28,7 @@ export default function Write() {
   };
   return (
     <Page title="Email a company" intro="Have an email address but no job posting? Fill this in and Scout drafts the email for you to check.">
-      {!profile.confirmed_at && <Note strong><strong>Confirm your CV details first.</strong> Scout writes from them. <a href="#/profile">Check my details</a></Note>}
+      {!hasCv ? <Note>Scout writes these emails from your CV, so you'll need one to draft. <a href="#/profile">Add your CV</a></Note> : !profile.confirmed_at && <Note strong><strong>Confirm your CV details first.</strong> Scout writes from them. <a href="#/profile">Check my details</a></Note>}
       {!profile.preferences.journey && <NoPitchNote />}
       <form className="panel" onSubmit={draft}>
         <RequiredKey />
@@ -51,7 +51,7 @@ export default function Write() {
           <textarea rows={5} maxLength={12000} {...on("details")} /></Field>
         {f.purpose === "siwes" && letter === null && <NoLetterNote />}
         {siwesMissing && <Note strong>SIWES emails must state your level, duration and dates. <a href="#/settings">Add them in Settings</a> first.</Note>}
-        <div className="row"><TaskButton task="direct-email" type="submit" className="primary" busyLabel="Drafting…" disabled={!profile.confirmed_at || siwesMissing}>Draft the email</TaskButton>
+        <div className="row"><TaskButton task="direct-email" type="submit" className="primary" busyLabel="Drafting…" disabled={(hasCv && !profile.confirmed_at) || siwesMissing}>Draft the email</TaskButton>
           <span className="muted">{busy["direct-email"] ? "This can take a minute or two. You can use other pages meanwhile." : "Nothing is sent until you approve it."}</span></div>
       </form>
     </Page>

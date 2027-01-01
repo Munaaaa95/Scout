@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
 from app import llm
-from app.deps import confirmed_profile, get_conn
+from app.deps import NEEDS, confirmed_profile, get_conn
 from app.outreach.target import TargetNotFound, load_target
 from app.profile import repository as profiles
 from app.tailoring import repository, service
@@ -42,6 +42,8 @@ def download_general(profile_id: str, fmt: Literal["pdf", "docx", "tex"], conn: 
     profile = profiles.get(conn, profile_id)
     if not profile:
         raise HTTPException(404, "Profile not found.")
+    if not profile.has_cv:
+        raise HTTPException(409, "Add your CV first. There's nothing to download yet.", headers={NEEDS: "cv"})
     return _file(general_cv(profile), fmt)
 
 

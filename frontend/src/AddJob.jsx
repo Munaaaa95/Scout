@@ -5,7 +5,7 @@ import { useScout } from "./context.js";
 import { ButtonLink, TaskButton } from "./ui.jsx";
 
 export default function AddJob() {
-  const { profile, run, refresh } = useScout();
+  const { profile, run, refresh, hasCv } = useScout();
   const [value, setValue] = useState("");
   const link = /^(https?:\/\/|www\.)\S+$/i.test(value.trim());
   const add = (e) => {
@@ -25,7 +25,7 @@ export default function AddJob() {
         <label className="field"><span className="label">Link to the posting, or its full text</span>
           <textarea rows={4} required value={value} onChange={(e) => setValue(e.target.value)} />
           <span className="hint">LinkedIn and some job boards block links. If so, paste the text.</span></label>
-        <TaskButton task="add-job" type="submit" className="primary start" busyLabel="Reading it…" disabled={!value.trim() || !profile.confirmed_at}>Add job</TaskButton>
+        <TaskButton task="add-job" type="submit" className="primary start" busyLabel="Reading it…" disabled={!value.trim() || (hasCv && !profile.confirmed_at)}>Add job</TaskButton>
       </form>
       <div className="row"><span>Only have an email address?</span><ButtonLink href="#/write">Email a company</ButtonLink></div>
     </details>

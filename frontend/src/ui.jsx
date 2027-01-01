@@ -98,11 +98,13 @@ const STAGE_TONE = {
 export const StageBadge = ({ row }) => <Badge tone={STAGE_TONE[row.stage]}>{row.stage_label}</Badge>;
 
 export const Downloads = ({ kind, id }) => {
+  const { hasCv, askForCv } = useScout();
+  const empty = kind === "profile" && !hasCv;
   const base = { cv: `/tailored-cvs/${id}`, letter: `/cover-letters/${id}`, profile: `/profiles/${id}/cv` }[kind];
   return (
     <span className="downloads">
       {[["pdf", "PDF"], ["docx", "Word"], ["tex", "LaTeX code (.tex)"]].map(([ext, name]) => (
-        <a key={ext} className="button small" href={`${base}/${ext}`} download title={ext === "tex" ? "The code behind the document, to edit in Overleaf. To send or print it, download the PDF or Word file." : undefined}
+        <a key={ext} className="button small" href={`${base}/${ext}`} download onClick={empty ? (e) => { e.preventDefault(); askForCv(); } : undefined} title={ext === "tex" ? "The code behind the document, to edit in Overleaf. To send or print it, download the PDF or Word file." : undefined}
           aria-label={`Download ${kind === "letter" ? "cover letter" : "CV"} as ${name}`}>{name}</a>
       ))}
     </span>
@@ -116,6 +118,23 @@ export const Removed = ({ items }) =>
       <ul>{items.map((r, i) => <li key={i}><q>{r.text}</q> <span className="muted">{r.reason}</span></li>)}</ul>
     </details>
   );
+
+// Shown when something they tried needs a CV and there isn't one. Closing it leaves them where they were.
+export function CvDialog({ onClose, onType, children }) {
+  const ref = useRef(null);
+  useEffect(() => { ref.current.showModal(); }, []);
+  return (
+    <dialog ref={ref} aria-labelledby="cv-title" onCancel={(e) => { e.preventDefault(); onClose(); }}>
+      <h2 id="cv-title">Scout needs your CV for this</h2>
+      <p>It scores jobs, tailors CVs and writes emails from your real experience. Everything else works without one.</p>
+      {children}
+      <div className="row end gap-top">
+        <button type="button" onClick={onType}>Type my details instead</button>
+        <button type="button" onClick={onClose}>Not now</button>
+      </div>
+    </dialog>
+  );
+}
 
 export function ConfirmDialog({ request, onClose }) {
   const ref = useRef(null);

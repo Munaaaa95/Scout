@@ -137,6 +137,9 @@ class FactIds(BaseModel):
     next: dict[str, int] = {}  # last number used per prefix, so ids are never reused
 
 
+NO_CV = "none"
+
+
 class ProfileOut(BaseModel):
     id: str
     created_at: str
@@ -147,3 +150,8 @@ class ProfileOut(BaseModel):
     portfolio: list[PortfolioItem] = []
     confirmed_at: str | None = None
     fact_ids: FactIds = FactIds()
+
+    @property
+    def has_cv(self) -> bool:
+        """False for the empty profile everyone starts with, until they upload a CV or type their details in."""
+        return self.source_type != NO_CV

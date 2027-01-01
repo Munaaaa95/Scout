@@ -70,7 +70,7 @@ async def upload_cv(request: Request, conn: sqlite3.Connection = Depends(get_con
         raise HTTPException(400, "Send the CV file as the request body.")
 
     source_type, text, profile = await read_cv(bytes(data))
-    created = repository.create(conn, source_type=source_type, raw_text=text, profile=profile)
+    created = repository.add_cv(conn, source_type=source_type, raw_text=text, profile=profile)
     audit.record(conn, created.id, "Added a CV", created.profile.full_name)
     return created
 
@@ -85,6 +85,12 @@ class ProfileSummary(BaseModel):
 def list_profiles(conn: sqlite3.Connection = Depends(get_conn)) -> list[ProfileSummary]:
     return [ProfileSummary(id=p.id, full_name=p.profile.full_name, created_at=p.created_at)
             for p in repository.list_mine(conn)]
+
+
+@router.post("/start", response_model=ProfileSummary, summary="Your newest profile, or an empty one to start with if you have none")
+def start(conn: sqlite3.Connection = Depends(get_conn)) -> ProfileSummary:
+    p = repository.start(conn)
+    return ProfileSummary(id=p.id, full_name=p.profile.full_name, created_at=p.created_at)
 
 
 @router.get("/{profile_id}", response_model=ProfileOut)
@@ -110,6 +116,8 @@ def confirm(profile_id: str, conn: sqlite3.Connection = Depends(get_conn)) -> Pr
     found = repository.get(conn, profile_id)
     if found and (gaps := required.problem(found.profile)):
         raise HTTPException(400, gaps)
+    if found and not found.has_cv:
+        raise HTTPException(400, "Upload your CV or fill in your details first.")
     updated = repository.confirm(conn, profile_id)
     if not updated:
         raise HTTPException(404, "Profile not found.")

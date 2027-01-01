@@ -74,14 +74,14 @@ def start(conn: sqlite3.Connection, profile: ProfileOut) -> None:
 
 
 def start_daily(conn: sqlite3.Connection) -> int:
-    """Start one for each confirmed profile whose owner has daily search on and that was not searched in the last day. Returns how many."""
+    """Start one for each profile (confirmed, if it has a CV) whose owner has daily search on and that was not searched in the last day. Returns how many."""
     started, since = 0, (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     for profile in profiles.list_all(conn):
         with who.acting_as(who.owner_of(conn, profile.id)):
             if not settings_store.get(conn).daily_search or owner.is_blocked(conn, who.me()):
                 continue
         last = latest(conn, profile.id)
-        if not profile.confirmed_at or is_running(profile.id) or last and last.started_at > since:
+        if profile.has_cv and not profile.confirmed_at or is_running(profile.id) or last and last.started_at > since:
             continue
         try:
             start(conn, profile)
@@ -112,6 +112,10 @@ async def _run(conn: sqlite3.Connection, run_id: int, profile: ProfileOut, searc
 
     try:
         await _boards(conn, profile, result, boards_read)
+        if not profile.has_cv:  # nothing to score against: what was found is under All jobs
+            _save(conn, run_id, "Finishing the web search", result)
+            await web
+            return _finish(conn, run_id, profile, result)
         _save(conn, run_id, "Scoring what fits you", result)
         try:
             run = await matching.run_matching(conn, profile, MatchRequest(), progress)
@@ -127,15 +131,19 @@ async def _run(conn: sqlite3.Connection, run_id: int, profile: ProfileOut, searc
         result.problems += [f"Some jobs couldn't be scored: {e}" for e in (await matching.score_jobs(conn, profile, left, progress))[1]]
 
         result.matches = _good(conn, profile)
-        _save(conn, run_id, "Finished", result, "done")
-        audit.record(conn, profile.id, "Searched the job market",
-                     f"{result.board_jobs} new board jobs, {result.remote_jobs} remote jobs, {result.web_jobs} web openings, {result.companies} companies")
+        _finish(conn, run_id, profile, result)
     except Exception as exc:  # the page shows why
         log.exception("Job market search failed")
         result.problems.append(str(exc) or type(exc).__name__)
         _save(conn, run_id, "The search stopped early.", result, "failed")
     finally:
         web.cancel()  # does nothing if it has finished
+
+
+def _finish(conn: sqlite3.Connection, run_id: int, profile: ProfileOut, result: RunResult) -> None:
+    _save(conn, run_id, "Finished", result, "done")
+    audit.record(conn, profile.id, "Searched the job market",
+                 f"{result.board_jobs} new board jobs, {result.remote_jobs} remote jobs, {result.web_jobs} web openings, {result.companies} companies")
 
 
 def _good(conn: sqlite3.Connection, profile: ProfileOut) -> int:

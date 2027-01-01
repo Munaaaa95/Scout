@@ -50,6 +50,10 @@ Everyone signs up with a name, email and password, and sees only their own CVs, 
 - Forgotten password without email: `python -m app.cli reset-password someone@example.com`.
 - Everyone shares the `GEMINI_API_KEY` in `.env`. While the Google app is in Testing mode, add each person's Gmail address as a test user in Google Cloud Console before they connect it.
 
+### Without a CV
+
+New people get the whole site straight away. They can browse and save jobs, search the job market, add jobs, and fill in their preferences, pitch and SIWES details. Scoring, tailoring and writing ask for a CV when they're tried. The first CV uploaded (or details typed in) fills in the same profile, so nothing is lost.
+
 ### Backups
 
 While Scout runs it copies the database once a day to `data/backups/` and keeps the newest seven. They're on the same computer, so copy one somewhere else regularly. Gmail connections aren't in them.
@@ -87,9 +91,10 @@ curl -X POST http://127.0.0.1:8000/profiles --data-binary @cv.pdf -H "Content-Ty
 | Method | Path | Does |
 |---|---|---|
 | POST | `/profiles` | Upload a CV; returns the extracted profile |
+| POST | `/profiles/start` | Your newest profile, or an empty one if you have none |
 | GET | `/profiles/{id}` | Fetch a profile |
 | PUT | `/profiles/{id}/profile` | Correct the extracted profile |
-| POST | `/profiles/{id}/confirm` | Confirm the details are right. Searching, matching and writing need this; editing the details clears it |
+| POST | `/profiles/{id}/confirm` | Confirm the details are right. Matching and writing need this, and so does searching once there's a CV; editing the details clears it |
 | PUT | `/profiles/{id}/preferences` | Set roles, locations, job types, salary, availability, your story and a writing sample |
 | GET | `/profiles/{id}/export`, `/profiles/{id}/activity` | Download everything about a profile; see what Scout did |
 | DELETE | `/profiles/{id}` | Delete a profile and everything made from it (the do-not-contact list is kept) |

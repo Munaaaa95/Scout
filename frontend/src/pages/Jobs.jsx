@@ -10,43 +10,17 @@ const PAGE = 50;
 const VERDICT = { strong: ["dark", "Strong"], possible: ["light", "Possible"], weak: ["outline", "Weak"] };
 
 export default function Jobs() {
-  const { profile } = useScout();
-  return profile ? <YourJobs /> : <Browse />;
-}
-
-const SourceProblems = ({ sources = [] }) => {
-  const failed = sources.filter((s) => s.error);
-  return failed.length > 0 && <Note strong>Some sources couldn't be read: {failed.map((s) => `${s.source} (${s.error})`).join(", ")}</Note>;
-};
-
-// Without a CV there's nothing to match against, but anyone can look through the jobs.
-function Browse() {
-  const { refreshJobs, results, status } = useScout();
-  const [view, setView] = useState("all");
-  return (
-    <Page title="Find jobs" intro="Browse everything Scout has collected.">
-      <Note><div className="section-head"><div>Add your CV and Scout can score these for you, tailor your CV and draft emails.</div><ButtonLink href="#/profile">Add your CV</ButtonLink></div></Note>
-      <SourceProblems sources={results.refresh?.sources} />
-      <div className="tabs" role="group" aria-label="Which jobs">
-        <button type="button" aria-pressed={view === "all"} onClick={() => setView("all")}>All jobs <span className="n">{status.jobs.stored}</span></button>
-        <button type="button" aria-pressed={view === "student"} onClick={() => setView("student")}>SIWES and internships</button>
-      </div>
-      <div className="row"><TaskButton task="refresh-jobs" busyLabel="Getting jobs…" onClick={refreshJobs}>Check job boards for new jobs</TaskButton></div>
-      {view === "student" ? <StudentJobs /> : <AllJobs />}
-    </Page>
-  );
-}
-
-function YourJobs() {
-  const { refreshJobs, findMatches, results, status, profile, discovery } = useScout();
+  const { refreshJobs, findMatches, results, status, profile, discovery, hasCv } = useScout();
+  const usual = hasCv ? "matches" : "all"; // nothing is scored without a CV
   const searching = discovery?.status === "running";
-  const [view, setView] = useState(wantsStudent(profile.preferences.job_types) ? "student" : "matches");
+  const [view, setView] = useState(wantsStudent(profile.preferences.job_types) ? "student" : usual);
+  const failed = results.refresh?.sources.filter((s) => s.error) || [];
   const m = results.match;
   return (
     <Page title="Find jobs">
-      <SearchPanel key={profile.id + profile.updated_at} onTypes={(types, student) => { if (student) setView("student"); else if (!wantsStudent(types)) setView((v) => (v === "student" ? "matches" : v)); }} />
+      <SearchPanel key={profile.id + profile.updated_at} onTypes={(types, student) => { if (student) setView("student"); else if (!wantsStudent(types)) setView((v) => (v === "student" ? usual : v)); }} />
       <AddJob />
-      <SourceProblems sources={results.refresh?.sources} />
+      {failed.length > 0 && <Note strong>Some sources couldn't be read: {failed.map((s) => `${s.source} (${s.error})`).join(", ")}</Note>}
       {m && (
         <Note strong={m.failed > 0}>
           {plural(m.eligible, "job")} passed your filters, and {m.shortlisted} made the shortlist.
@@ -61,7 +35,7 @@ function YourJobs() {
       </div>
       <div className="row">
         <TaskButton task="refresh-jobs" busyLabel="Getting jobs…" disabled={searching} onClick={refreshJobs}>Only check job boards</TaskButton>
-        <TaskButton task="find-matches" busyLabel="Matching…" disabled={!status.jobs.stored || !profile.confirmed_at || searching} onClick={findMatches}>Score stored jobs again</TaskButton>
+        <TaskButton task="find-matches" busyLabel="Matching…" disabled={!status.jobs.stored || (hasCv && !profile.confirmed_at) || searching} onClick={findMatches}>Score stored jobs again</TaskButton>
       </div>
       {view === "matches" ? <Matches /> : view === "student" ? <StudentJobs /> : <AllJobs />}
     </Page>
@@ -69,7 +43,7 @@ function YourJobs() {
 }
 
 function Matches() {
-  const { profileId, tracker, read } = useScout();
+  const { profileId, tracker, read, hasCv } = useScout();
   const [matches, setMatches] = useState(null);
   const [min, setMin] = useState(55);
   useEffect(() => {
@@ -82,7 +56,7 @@ function Matches() {
   return (
     <>
       <label className="check"><input type="checkbox" checked={min === 0} onChange={(e) => setMin(e.target.checked ? 0 : 55)} /> Include weak matches</label>
-      {!matches.length && <Empty title="No matches here yet">Search the job market above, and jobs that fit you will appear here.</Empty>}
+      {!matches.length && <Empty title="No matches here yet">{hasCv ? "Search the job market above, and jobs that fit you will appear here." : <><a href="#/profile">Add your CV</a> and Scout scores jobs against it here. Until then, look through All jobs.</>}</Empty>}
       <ul className="cards">
         {matches.map((match) => (
           <JobCard key={match.job.id} job={match.job} score={match}>
@@ -105,7 +79,7 @@ function StudentJobs() {
   const [scores, setScores] = useState({});
   const [query, setQuery] = useState("");
   const [siwes, setSiwes] = useState(false);
-  const load = () => Promise.all([read("/jobs?student=true&limit=200"), profileId && read(`/profiles/${profileId}/matches?limit=200`)]).then(([j, m]) => {
+  const load = () => Promise.all([read("/jobs?student=true&limit=200"), read(`/profiles/${profileId}/matches?limit=200`)]).then(([j, m]) => {
     if (m) setScores(Object.fromEntries(m.map((x) => [x.job.id, x])));
     if (j) setJobs(j);
   });
@@ -168,7 +142,7 @@ function AllJobs() {
         <label className="check"><input type="checkbox" checked={remote} onChange={(e) => setRemote(e.target.checked)} /> Remote only</label>
         <label className="check"><input type="checkbox" checked={student} onChange={(e) => setStudent(e.target.checked)} /> Internships and SIWES</label>
       </div>
-      {!jobs ? <Loading /> : !jobs.length ? <Empty title="No jobs found">{status.jobs.stored ? "Try a broader search." : "Use the button above to fetch some."}</Empty> : (
+      {!jobs ? <Loading /> : !jobs.length ? <Empty title="No jobs found">{status.jobs.stored ? "Try a broader search." : "Search the job market above to fetch some."}</Empty> : (
         <ul className="cards">{jobs.map((job) => <JobCard key={job.id} job={job} />)}</ul>
       )}
       {more && <TaskButton task="more-jobs" busyLabel="Loading…" onClick={loadMore}>Show more</TaskButton>}
@@ -179,7 +153,7 @@ function AllJobs() {
 function JobCard({ job, score, children }) {
   const { tracker, profileId, run, refresh } = useScout();
   const target = `job-${job.id}`;
-  const row = tracker?.rows.find((r) => r.target === target);
+  const row = tracker.rows.find((r) => r.target === target);
   const decide = (decision, done) => run(`decide-${job.id}`, async () => {
     await api(`/profiles/${profileId}/jobs/${job.id}/decision`, { method: "PUT", json: { decision } });
     await refresh();
@@ -201,9 +175,9 @@ function JobCard({ job, score, children }) {
       {row?.tailored_cv_id && <div className="row"><strong>Your tailored CV</strong><ButtonLink href={`#/cv/${row.tailored_cv_id}`}>View</ButtonLink><Downloads kind="cv" id={row.tailored_cv_id} /></div>}
       {job.description && <details><summary>Job description</summary><Posting text={job.description} /></details>}
       <div className="card-foot">
-        {profileId && <TargetActions target={target} row={row} quietEmail={!job.apply_email && isWeb(job.url)} />}
+        <TargetActions target={target} row={row} quietEmail={!job.apply_email && isWeb(job.url)} />
         <span className="row">
-          {profileId && !row && <button type="button" onClick={() => decide("saved", "Saved to your applications.")}>Save</button>}
+          {!row && <button type="button" onClick={() => decide("saved", "Saved to your applications.")}>Save</button>}
           {score && !row?.saved && <button type="button" onClick={() => decide("hidden", "Hidden.")}>Not for me</button>}
           <External primary={!job.apply_email} button href={job.url}>View and apply</External>
         </span>

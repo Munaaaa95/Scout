@@ -9,16 +9,16 @@ import UploadCv from "../UploadCv.jsx";
 const TABS = { details: "CV details", preferences: "What you want", portfolio: "Portfolio" };
 
 export default function Profile() {
-  const { profile, route } = useScout();
+  const { profile, route, hasCv } = useScout();
   const [replacing, setReplacing] = useState(false);
-  if (!profile) return <Page title="Your CV and details" intro="Upload your CV and Scout fills in the rest for you to check."><UploadCv /></Page>;
   const tab = TABS[route[1]] ? route[1] : "details";
   const Tab = { details: Details, preferences: Preferences, portfolio: Portfolio }[tab];
   return (
     <Page title="Your CV and details" intro="Your CVs, letters and emails are built only from what's here."
-      actions={<button type="button" aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>Upload a new CV</button>}>
+      actions={hasCv && <button type="button" aria-expanded={replacing} onClick={() => setReplacing(!replacing)}>Upload a new CV</button>}>
       {replacing && <><p className="muted">This starts a separate profile with its own matches and applications. You can switch between them in the menu.</p><UploadCv /></>}
-      {!profile.confirmed_at && <Note strong><strong>Is everything here right?</strong> Correct anything Scout misread, then choose Save and confirm at the bottom of CV details. Scout won't search or write until you do.</Note>}
+      {!hasCv && tab === "details" && <><UploadCv /><p className="muted">Scout fills in the rest of this page from it for you to check. No CV to hand? Type your details below instead.</p></>}
+      {hasCv && !profile.confirmed_at && <Note strong><strong>Is everything here right?</strong> Correct anything Scout misread, then choose Save and confirm at the bottom of CV details. Scout won't search or write until you do.</Note>}
       <div className="tabs" role="group" aria-label="Profile section">
         {Object.entries(TABS).map(([k, label]) => <button key={k} type="button" aria-pressed={k === tab} onClick={() => go(`profile/${k}`)}>{label}</button>)}
       </div>

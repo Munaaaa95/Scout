@@ -6,7 +6,7 @@ from pydantic import TypeAdapter
 
 from app import who
 from app.profile import facts
-from app.profile.models import CVProfile, FactIds, PortfolioItem, Preferences, ProfileOut
+from app.profile.models import NO_CV, CVProfile, FactIds, PortfolioItem, Preferences, ProfileOut
 
 _ITEMS = TypeAdapter(list[PortfolioItem])
 
@@ -43,6 +43,33 @@ def create(conn: sqlite3.Connection, *, source_type: str, raw_text: str, profile
     return get(conn, profile_id)
 
 
+def start(conn: sqlite3.Connection) -> ProfileOut:
+    """Your newest profile. Someone new gets an empty one, so they can use Scout before adding a CV."""
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")  # two tabs opened at once mustn't make two
+        if not (mine := list_mine(conn)):
+            user = conn.execute("SELECT name, email FROM users WHERE id = ?", (who.me(),)).fetchone()
+            now = _now()
+            empty = CVProfile(full_name=user["name"] if user else "", email=user["email"] if user else None)
+            conn.execute("INSERT INTO profiles (id, created_at, updated_at, source_type, raw_text, data, preferences, fact_ids, user_id)"
+                         " VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)",
+                         (str(uuid.uuid4()), now, now, NO_CV, empty.model_dump_json(), Preferences().model_dump_json(),
+                          facts.assign(empty).model_dump_json(), who.me()))
+            mine = list_mine(conn)
+    return mine[0]
+
+
+def add_cv(conn: sqlite3.Connection, *, source_type: str, raw_text: str, profile: CVProfile) -> ProfileOut:
+    """A CV you uploaded. The first one fills in your empty profile, keeping what you'd already done there."""
+    empty = next((p for p in list_mine(conn) if not p.has_cv), None)
+    if not empty:
+        return create(conn, source_type=source_type, raw_text=raw_text, profile=profile)
+    with conn:
+        conn.execute("UPDATE profiles SET updated_at = ?, source_type = ?, raw_text = ?, data = ?, fact_ids = ?, confirmed_at = NULL WHERE id = ?",
+                     (_now(), source_type, raw_text, profile.model_dump_json(), facts.assign(profile).model_dump_json(), empty.id))
+    return get(conn, empty.id)
+
+
 def get(conn: sqlite3.Connection, profile_id: str) -> ProfileOut | None:
     row = conn.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone()
     return _row_to_out(row) if row else None
@@ -64,6 +91,8 @@ def update(
         sets.append("data = ?")
         params.append(profile.model_dump_json())
         sets.append("confirmed_at = NULL")  # changed details need confirming again
+        sets.append("source_type = CASE source_type WHEN ? THEN 'typed' ELSE source_type END")
+        params.append(NO_CV)
     if preferences is not None:
         sets.append("preferences = ?")
         params.append(preferences.model_dump_json())

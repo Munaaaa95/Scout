@@ -21,7 +21,7 @@ export async function api(path, { method = "GET", json, body, type } = {}) {
   const isJson = res.headers.get("content-type")?.includes("json");
   const data = isJson ? await res.json() : await res.text();
   if (res.status === 401 && !path.startsWith("/auth/")) signedOut("You've been signed out. Sign in again to carry on.");
-  if (!res.ok) throw new Error(message(data, res));
+  if (!res.ok) throw Object.assign(new Error(message(data, res)), { needsCv: res.headers.get("x-scout-needs") === "cv" });
   return data;
 }
 
