@@ -41,7 +41,7 @@ def invited(client, email="eve@example.com"):
 
 def test_joining_is_invite_only_until_the_owner_says_otherwise(client, inbox):
     eve = browser(client, FAR)
-    assert "invite-only" in eve.post("/auth/sign-up", json=EVE).json()["detail"]
+    assert "hasn't been invited" in eve.post("/auth/sign-up", json=EVE).json()["detail"]
     client.post("/owner/invites", json={"email": "EVE@example.com"})
     assert client.get("/owner").json()["invites"] == ["eve@example.com"]
     client.put("/owner/settings", json={"signups": "closed"})

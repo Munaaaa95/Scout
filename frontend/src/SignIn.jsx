@@ -91,7 +91,7 @@ function SignIn({ start, me, notice, onDone }) {
   if (page === "up") return (
     <Door key="up" title="Create your account" button="Create account" after={<>Already have an account? {to("in", "Sign in")}</>}
       intro={me.first ? "This is the first account, so it's the owner's, and anything already in Scout on this computer moves into it."
-        : me.signups === "invite" ? "Scout is invite-only. Use the email its owner added for you." : "Your CV, emails and Gmail are only visible to you."}
+        : me.signups === "invite" ? "Been invited? Fill this in with the same email address you were invited with." : "Your CV, emails and Gmail are only visible to you."}
       onSubmit={async () => onDone(await post("/auth/sign-up", { name: f.name, email: f.email, password: f.password }))}>
       <Field label="Your name" required><input required autoFocus autoComplete="name" maxLength={100} value={f.name} onChange={(e) => set("name")(e.target.value)} /></Field>
       {email}

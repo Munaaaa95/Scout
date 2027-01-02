@@ -225,7 +225,7 @@ def _may_join(conn: sqlite3.Connection, email: str, here: bool) -> None:
     if rule == "closed":
         raise HTTPException(403, "Scout isn't taking new accounts.")
     if rule == "invite" and not conn.execute("SELECT 1 FROM invites WHERE email = ?", (email,)).fetchone():
-        raise HTTPException(403, "Scout is invite-only, and that email isn't on the list. Ask Scout's owner to add it.")
+        raise HTTPException(403, f"{email} hasn't been invited. Check the spelling, or ask Scout's owner to invite this exact address.")
 
 
 # ---------- the check before every route ----------

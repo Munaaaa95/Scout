@@ -49,7 +49,7 @@ function Lens() {
     if (now) { p.x = x; p.y = y; return place(); }
     if (p.frame) return;
     const step = () => {
-      p.x += (p.tx - p.x) * 0.09; p.y += (p.ty - p.y) * 0.09;
+      p.x += (p.tx - p.x) * 0.16; p.y += (p.ty - p.y) * 0.16;
       place();
       p.frame = Math.hypot(p.tx - p.x, p.ty - p.y) > 0.4 ? requestAnimationFrame(step) : 0;
     };
@@ -78,7 +78,7 @@ function Lens() {
         const can = visible();
         return can.length ? can[(can.indexOf(was) + 1) % can.length] : was;
       });
-    }, 3400);
+    }, 2100);
     return () => clearInterval(timer);
   }, [playing]);
   useEffect(() => { if (!at.current.held) { const c = centre(found); moveTo(c.x, c.y, calm()); } }, [found]);
@@ -164,40 +164,172 @@ const STEPS = [
   ["Waits for you", "You read it, change what you like and approve it. Then Scout tracks replies you record and reminds you to follow up.", Approve],
 ];
 
+/** The screen stays put while the page scrolls past it, and one scroll, whatever its size, turns one step.
+    On phones, scroll snapping (.stop in home.css) makes sure a fast flick from elsewhere stops here instead of flying past. */
 function Journey() {
   const [step, setStep] = useState(0);
-  const [playing, setPlaying] = useState(() => !calm());
-  const [inView, setInView] = useState(false);
+  const [back, setBack] = useState(false);
+  const track = useRef(null);
+  const pin = useRef(null);
+  const now = useRef(0);
+  const pinned = () => getComputedStyle(pin.current).position === "sticky"; // not on very short screens, where it wouldn't fit
+  const show = (i) => {
+    if (i === now.current) return;
+    setBack(i < now.current); now.current = i; setStep(i);
+  };
+  const place = () => { // how far into the track the page is, and how much scrolling one step takes
+    const box = track.current.getBoundingClientRect();
+    const room = box.height - window.innerHeight;
+    return { into: -box.top, room, gap: room / (STEPS.length - 1) };
+  };
+  const goTo = (i) => { // instant, and invisible: only the step on the pinned screen changes
+    if (!pinned()) return show(i);
+    const { into, gap } = place();
+    window.scrollTo({ top: Math.round(window.scrollY - into + i * gap), behavior: "instant" });
+    show(i);
+  };
+  useEffect(() => {
+    const last = STEPS.length - 1;
+    let inside = false, turned = 0, heard = 0, size = 0;
+    const onScroll = () => {
+      if (!pinned()) return;
+      const { into, room, gap } = place();
+      const here = into >= -1 && into <= room + 1;
+      if (here && !inside) turned = performance.now(); // the scroll that arrives here doesn't also turn a step
+      inside = here;
+      show(Math.min(Math.max(Math.round(into / gap), 0), last));
+    };
+    const onWheel = (e) => {
+      if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || !pinned()) return;
+      const by = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? window.innerHeight : 1);
+      const down = by > 0, { into, room } = place();
+      const time = performance.now(), quiet = time - heard, was = size;
+      heard = time; size = Math.abs(by);
+      if (into < -1 || into > room + 1) { // about to scroll onto it: stop at the first step, or the last when coming back up
+        const left = down ? -into : into - room;
+        if (left > 0 && left <= size) { e.preventDefault(); goTo(down ? 0 : last); inside = true; turned = time; }
+        return;
+      }
+      // A trackpad keeps sending smaller and smaller scrolls after the fingers lift. Those belong to the step already turned.
+      const fresh = time - turned > 320 && (quiet > 90 || size > was || (size === was && size >= 80));
+      if (!fresh) return e.preventDefault();
+      if (now.current === (down ? last : 0)) return; // done here, so the page moves on
+      e.preventDefault();
+      turned = time;
+      goTo(now.current + (down ? 1 : -1));
+    };
+    let finger = null; // where a touch began: {x, y, turned}
+    const onTouch = (e) => { finger = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; };
+    const onDrag = (e) => {
+      if (!finger || e.touches.length !== 1 || !pinned()) return;
+      const by = finger.y - e.touches[0].clientY, { into, room } = place();
+      if (finger.native === undefined) {
+        if (!by || Math.abs(by) < Math.abs(finger.x - e.touches[0].clientX)) return;
+        const outside = into < -2 || into > room + 2;
+        const leaving = by > 0 ? into >= room - 2 : into <= 2;
+        finger.native = outside || leaving;
+        document.documentElement.style.scrollSnapType = leaving ? "none" : ""; // or a gentle flick would be pulled back in
+      }
+      if (finger.native) return;
+      if (e.cancelable) e.preventDefault();
+      if (finger.turned || Math.abs(by) < 30) return;
+      finger.turned = true;
+      const next = now.current + (by > 0 ? 1 : -1);
+      if (STEPS[next]) goTo(next);
+    };
+    const onKey = (e) => {
+      const way = ["ArrowDown", "PageDown"].includes(e.key) ? 1 : ["ArrowUp", "PageUp"].includes(e.key) ? -1 : 0;
+      const { into, room } = place();
+      if (!way || e.altKey || e.ctrlKey || e.metaKey || into < -1 || into > room + 1 || !pinned() || !STEPS[now.current + way]) return;
+      e.preventDefault();
+      goTo(now.current + way);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("touchstart", onTouch, { passive: true });
+    window.addEventListener("touchmove", onDrag, { passive: false });
+    return () => {
+      window.removeEventListener("scroll", onScroll); window.removeEventListener("resize", onScroll);
+      window.removeEventListener("wheel", onWheel); window.removeEventListener("keydown", onKey);
+      window.removeEventListener("touchstart", onTouch); window.removeEventListener("touchmove", onDrag);
+      document.documentElement.style.scrollSnapType = "";
+    };
+  }, []);
+  const Stage = STEPS[step][2];
+  return (
+    <section className="track" id="how" ref={track} style={{ "--steps": STEPS.length }}>
+      {STEPS.map(([name], i) => <i key={name} className="stop" style={{ "--i": i }} aria-hidden="true" />)}
+      <div className="pin" ref={pin}>
+        <h2>Follow one application</h2>
+        <div className="journey">
+          <ol>
+            {STEPS.map(([name, text], i) => (
+              <li key={name} className={i === step ? "on" : i < step ? "past" : ""}>
+                <button type="button" aria-current={i === step ? "step" : undefined} onClick={() => goTo(i)}>{name}</button>
+                {i === step && <p>{text}</p>}
+              </li>
+            ))}
+          </ol>
+          <div className="stage"><div key={step} className={"stage-in" + (back ? " back-in" : "")}><Stage /></div></div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---------- pitch yourself ----------
+
+const PITCH = [
+  ["Just your CV", "Roles, dates and skills. True, but anyone in your job could have written it."],
+  ["Add your story", "“I ran a snack stall at university and logged every sale in a spreadsheet.”"],
+  ["Add what came of it", "“The numbers told me to drop half the menu. We sold out most Fridays.”"],
+  ["Add your voice", "Paste an email you've written and like. Scout matches how you sound."],
+];
+
+/** The same email, growing as Ada adds to her pitch. It plays once when it comes into view, then it's the visitor's. */
+function Pitch() {
+  const [level, setLevel] = useState(() => (calm() ? 3 : 0));
+  const [playing, setPlaying] = useState(false);
+  const touched = useRef(calm());
   const box = useRef(null);
   useEffect(() => {
-    const watch = new IntersectionObserver(([e]) => setInView(e.isIntersecting), { threshold: 0.35 });
+    const watch = new IntersectionObserver(([e]) => { if (e.isIntersecting && !touched.current) { touched.current = true; setPlaying(true); } }, { threshold: 0.6 });
     watch.observe(box.current);
     return () => watch.disconnect();
   }, []);
-  const moving = playing && inView;
   useEffect(() => {
-    if (!moving) return;
-    const timer = setTimeout(() => (step === STEPS.length - 1 ? setPlaying(false) : setStep(step + 1)), 6000);
+    if (!playing) return;
+    if (level === 3) return setPlaying(false);
+    const timer = setTimeout(() => setLevel(level + 1), 1100);
     return () => clearTimeout(timer);
-  }, [moving, step]);
-  const Stage = STEPS[step][2];
+  }, [playing, level]);
   return (
-    <section className="band" id="how" ref={box}>
-      <div className="band-head">
-        <h2>Follow one application</h2>
-        <button type="button" onClick={() => { if (!playing && step === STEPS.length - 1) setStep(0); setPlaying(!playing); }}>{playing ? "Pause" : step === STEPS.length - 1 ? "Play again" : "Play"}</button>
-      </div>
-      <div className="journey">
-        <ol className={moving ? "moving" : ""}>
-          {STEPS.map(([name, text], i) => (
-            <li key={name} className={i === step ? "on" : ""}>
-              <button type="button" aria-current={i === step ? "step" : undefined} onClick={() => { setPlaying(false); setStep(i); }}>{name}</button>
-              {i === step && <p>{text}</p>}
+    <section className="band pitch" id="pitch">
+      <div>
+        <h2>Pitch yourself, and the email stops sounding like everyone else's</h2>
+        <ol className="pitch-steps">
+          {PITCH.map(([name, text], i) => (
+            <li key={name} className={i <= level ? "in" : ""}>
+              <button type="button" aria-pressed={i === level} onClick={() => { touched.current = true; setPlaying(false); setLevel(i); }}>{name}</button>
+              <p>{text}</p>
             </li>
           ))}
         </ol>
-        <div className="stage" onPointerDown={() => setPlaying(false)} onFocus={() => setPlaying(false)}><div key={step} className="stage-in"><Stage /></div></div>
       </div>
+      <div className="letter" ref={box}>
+        <p className="sheet-top"><span>From Ada Obi</span><span>To Kudi Ledger</span></p>
+        <p>Hello Kudi Ledger team,</p>
+        <p key={level === 3 ? "voice" : "plain"} className={level === 3 ? "fresh" : ""}>{level === 3
+          ? "I'm Ada Obi. I write the weekly sales reports at Lumen Foods, all in SQL, and our finance team works from them."
+          : "I'm Ada Obi, a Data Analyst at Lumen Foods. I write weekly sales reports in SQL for the finance team."}</p>
+        {level > 0 && <p><span className="fresh">{level === 3 ? "Back at university I ran a snack stall, and I logged every single sale in a spreadsheet." : "At university, I ran a snack stall and logged every sale in a spreadsheet."}</span>
+          {level > 1 && <> <span className="fresh">{level === 3 ? "The numbers said drop half the menu, so I did. We sold out most Fridays." : "The numbers told me to drop half the menu, and we sold out most Fridays."}</span></>}</p>}
+        {level === 0 && <p className="blank">What makes you different goes here.</p>}
+      </div>
+      <p className="pitch-foot">You can also add your resume, your LinkedIn text and posts, and your GitHub. All of it is optional. Scout can state your pitch as fact, so keep it true.</p>
     </section>
   );
 }
@@ -246,7 +378,7 @@ const ABILITIES = [
   ["A whole list at once", "Upload a spreadsheet of up to 100 companies. Scout researches each one and drafts its email."],
   ["Jobs you found yourself", "Paste a link or the text of a posting from anywhere, and Scout treats it like the rest."],
   ["Cover letters", "One page, for the exact role and company, built on examples from your CV."],
-  ["Your side of the story", "Pitch yourself in your own words. Scout uses what your CV leaves out."],
+  ["Your best projects", "Add your GitHub or website, and Scout can put the right projects forward for each job."],
   ["Replies and follow-ups", "Paste a reply to get a suggested answer. After a week of silence, Scout can draft a polite nudge."],
   ["Every application, tracked", "See what's matched, drafted, sent, answered or finished in one place."],
 ];
@@ -278,11 +410,80 @@ function Control() {
   );
 }
 
+// ---------- the closing glass ----------
+
+/** How a round piece of glass bends what's behind it: nothing in the middle, more and more towards the rim. Red is sideways, green up and down. */
+function bendMap(size) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d"), img = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const nx = (x / (size - 1)) * 2 - 1, ny = (y / (size - 1)) * 2 - 1, r = Math.hypot(nx, ny);
+    const t = Math.min(Math.max((r - 0.5) / 0.5, 0), 1), pull = r ? (t * t * (r > 1 ? 1 : r)) / r : 0;
+    img.data.set([127.5 - nx * pull * 127, 127.5 - ny * pull * 127, 128, 255], (y * size + x) * 4);
+  }
+  g.putImageData(img, 0, 0);
+  return c.toDataURL();
+}
+
+/** Glass over the same wall of jobs. Only Chrome and Edge can bend a live background; other browsers get the same glass, frosted. */
+function Glass({ children }) {
+  const box = useRef(null);
+  const glass = useRef(null);
+  const [bend, setBend] = useState(null); // {size, map}
+  useEffect(() => {
+    if (!("chrome" in window) || !CSS.supports("backdrop-filter", "url(#a)")) return;
+    const map = bendMap(200);
+    const watch = new ResizeObserver(([e]) => setBend({ size: Math.round(e.contentRect.width), map }));
+    watch.observe(glass.current);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    if (calm()) return;
+    const onScroll = () => { // the jobs slide behind the glass as the page moves, never by themselves
+      const top = box.current.getBoundingClientRect().top;
+      if (top < window.innerHeight) box.current.style.setProperty("--slide", `${Math.round(top * 0.35)}px`);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  const light = (e) => {
+    const r = glass.current.getBoundingClientRect();
+    glass.current.style.setProperty("--light", `${Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) + Math.PI / 2}rad`);
+  };
+  return (
+    <section className="closing" ref={box} onPointerMove={light}>
+      <div className="closing-wall" aria-hidden="true">
+        {WALL.slice(0, 8).map((row, r) => <div key={r}>{[...row, ...WALL[(r + 4) % 9]].map((job, i) => <span key={i}>{Array.isArray(job) ? job[0] : job}</span>)}</div>)}
+      </div>
+      {bend && (
+        <svg width="0" height="0" className="sr" aria-hidden="true">
+          <filter id="bend" x="0" y="0" width={bend.size} height={bend.size} filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+            <feImage href={bend.map} x="0" y="0" width={bend.size} height={bend.size} preserveAspectRatio="none" result="map" />
+            <feGaussianBlur in="map" stdDeviation="3" result="smooth" />
+            <feDisplacementMap in="SourceGraphic" in2="smooth" scale={bend.size * 0.27} xChannelSelector="R" yChannelSelector="G" />
+            <feGaussianBlur stdDeviation="0.7" />
+          </filter>
+        </svg>
+      )}
+      <div className="glass" ref={glass}>
+        <div className="glass-bend" style={bend ? { backdropFilter: "url(#bend) brightness(1.5)" } : undefined} />
+        <div className="glass-core" />
+        <div className="glass-rim" />
+        <div className="glass-text">{children}</div>
+      </div>
+    </section>
+  );
+}
+
+const Blend = ({ to }) => <div className={`blend ${to}`} aria-hidden="true" />;
+
 export default function Home({ me }) {
   const open = me.signups !== "closed" || me.first;
   const join = me.user ? <a className="button invert" href="#/overview">Open Scout</a>
     : open ? <a className="button invert" href="#/sign-up">Create your account</a> : <a className="button invert" href="#/sign-in">Sign in</a>;
-  const note = me.user ? null : me.signups === "invite" && !me.first ? "Scout is invite-only for now. Use the email its owner added for you."
+  const note = me.user ? null : me.signups === "invite" && !me.first ? "You need an invitation to join. Been invited? Sign up with that same email address."
     : open ? "You can look around before you add a CV." : "Scout isn't taking new accounts right now.";
   const jump = (id) => document.getElementById(id).scrollIntoView({ behavior: calm() ? "auto" : "smooth" });
   return (
@@ -291,6 +492,7 @@ export default function Home({ me }) {
         <a className="home-brand" href="#/home">Scout</a>
         <div className="top-links">
           <button type="button" className="ghost wide-only" onClick={() => jump("how")}>How it works</button>
+          <button type="button" className="ghost wide-only" onClick={() => jump("pitch")}>Pitch yourself</button>
           <button type="button" className="ghost wide-only" onClick={() => jump("truth")}>How it stays honest</button>
           {!me.user && <a className="ghost" href="#/sign-in">Sign in</a>}
           {me.user ? <a className="button" href="#/overview">Open Scout</a> : open && <a className="button" href="#/sign-up">Create account</a>}
@@ -306,19 +508,23 @@ export default function Home({ me }) {
           </div>
           <Lens />
         </section>
+        <Blend to="to-light" />
         <Journey />
+        <Pitch />
+        <Blend to="to-dark" />
         <Truth />
+        <Blend to="to-light" />
         <section className="band">
           <h2>What else it can do</h2>
           <dl className="abilities">{ABILITIES.map(([name, text]) => <div key={name}><dt>{name}</dt><dd>{text}</dd></div>)}</dl>
         </section>
         <Control />
-        <section className="closing">
-          <div className="closing-lens"><h2>Somewhere in there is a job that fits you.</h2>
-            {me.user ? <a className="button primary" href="#/overview">Open Scout</a> : <><a className="button primary" href={open ? "#/sign-up" : "#/sign-in"}>{open ? "Create your account" : "Sign in"}</a>
-              {open && <p>Already have one? <a href="#/sign-in">Sign in</a></p>}</>}
-          </div>
-        </section>
+        <Blend to="to-dark" />
+        <Glass>
+          <h2>Somewhere in there is a job that fits you.</h2>
+          {me.user ? <a className="button invert" href="#/overview">Open Scout</a> : <><a className="button invert" href={open ? "#/sign-up" : "#/sign-in"}>{open ? "Create your account" : "Sign in"}</a>
+            {open && <p>Already have one? <a href="#/sign-in">Sign in</a></p>}</>}
+        </Glass>
       </main>
       <footer className="foot"><span>Scout</span><span>The people, companies and scores on this page are made-up examples.</span></footer>
     </div>
